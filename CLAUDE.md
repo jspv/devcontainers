@@ -1,0 +1,55 @@
+# AGENTS.md
+
+This file provides guidance to AI Agents when working with code in this repository.
+
+## What This Repo Is
+
+A library of self-contained devcontainer images for local development with Podman and VS Code Dev Containers. Currently contains one config (`python-next`); the structure supports adding more as sibling directories.
+
+## Architecture
+
+```
+devcontainers/
+├── devcontainer-init          # Host utility: scaffolds .devcontainer/ in any project
+├── python-next/
+│   ├── .devcontainer/
+│   │   └── devcontainer.json  # VS Code Dev Containers config
+│   ├── Dockerfile             # Fedora-based image (Python 3.12/3.13/3.14 + Node.js)
+│   ├── entrypoint.sh          # Container entrypoint (first-run setup for podman run)
+│   ├── postCreate.sh          # VS Code lifecycle hook (runs setup-dotfiles + install-tools)
+│   ├── setup-dotfiles.sh      # Clones $DOTFILES_REPO to /opt/dotfiles, runs bootstrap
+│   ├── install-tools.sh       # Installs Claude Code, Codex, Playwright if missing
+│   ├── update-tools.sh        # Updates dotfiles, Claude Code, Codex, Playwright
+│   ├── Makefile               # Build helper (podman build)
+│   └── docs/plans/            # Historical design documents
+```
+
+### Key Design Decisions
+
+- **Persistent home volume**: `/home/dev` is a named volume (`python-next-home`), so user-installed tools (npm globals, uv tools) survive container recreation. The Dockerfile must not put anything in `/home/dev` that needs to persist — the volume overlay hides it.
+- **Dotfiles cloned at runtime**: `setup-dotfiles.sh` clones `$DOTFILES_REPO` to `/opt/dotfiles` (owned by `dev` user, created in Dockerfile). The dotfiles repo's own `script/bootstrap -f` handles all symlinking. This keeps dotfiles fresh without baking them into the image.
+- **Two entry paths**: `postCreate.sh` runs for VS Code Dev Containers; `entrypoint.sh` runs for `podman run`. Both call the same setup scripts, but entrypoint gates on first-run detection.
+- **Scripts live in `/usr/local/bin/`**: All scripts are COPY'd into the image at `/usr/local/bin/` so they're available regardless of volume state.
+- **Workdir is `/workspaces`** (plural): Matches VS Code Dev Containers convention. All `podman run` examples mount projects there too.
+
+## Build
+
+```bash
+cd python-next
+make            # or: make build
+make TAG=dev    # override tag
+```
+
+## Key Paths Inside the Container
+
+| Path | Purpose |
+|---|---|
+| `/opt/dotfiles` | Dotfiles repo (cloned at runtime, writable) |
+| `/opt/uv/python` | uv-managed Python installations (baked into image) |
+| `/home/dev` | Persistent volume — npm globals, tool configs, shell history |
+| `/home/dev/.npm-global` | NPM_CONFIG_PREFIX for user-global npm packages |
+| `/workspaces` | Project mount point |
+
+## devcontainer-init
+
+The `devcontainer-init` script runs on the **host** (not inside the container). It discovers configs in `~/src/devcontainers/`, prompts for image-ref vs copy mode, shows colored diffs for existing configs, and optionally triggers a build.

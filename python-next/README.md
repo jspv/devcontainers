@@ -1,0 +1,272 @@
+# python-next devcontainer
+
+A Fedora-based dev container for Python (3.12, 3.13, 3.14) and Next.js development.
+Python versions are managed by [uv](https://github.com/astral-sh/uv) and baked into the image.
+
+## Prerequisites
+
+- [Podman](https://podman.io/) (rootless mode recommended)
+- [VS Code](https://code.visualstudio.com/) with the [Dev Containers extension](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-containers) (optional)
+
+## Build
+
+```bash
+podman build -t python-next .
+```
+
+## Run
+
+### Interactive shell with persistant homedir (python-next-home)
+
+```bash
+podman run --rm -it \
+  --userns=keep-id \
+  --hostname=python-next \
+  -e TERM=xterm-256color \
+  -v /etc/localtime:/etc/localtime:ro \
+  -v "$(pwd):/workspaces:z" \
+  -v python-next-home:/home/dev \
+  python-next
+```
+
+`--userns=keep-id` maps your host UID to the `dev` user inside the container so volume-mounted files have the right ownership.
+
+The `:z` label on volume mounts sets the SELinux context correctly on Fedora/RHEL hosts. Use `:Z` instead if the directory should not be shared between containers.
+
+### With a specific project directory
+
+```bash
+export PROJECT_DIR=/path/to/your/project
+
+podman run --rm -it \
+  --userns=keep-id \
+  --hostname=python-next \
+  -e TERM=xterm-256color \
+  -v /etc/localtime:/etc/localtime:ro \
+  -v "$PROJECT_DIR:/workspaces:z" \
+  -v python-next-home:/home/dev \
+  python-next
+```
+
+## Using with VS Code Dev Containers
+
+### One-time VSCode setup (Podman)
+
+Add this once to your VSCode user `settings.json` (`Cmd+Shift+P` → "Preferences: Open User Settings (JSON)"):
+
+```json
+{
+  "dev.containers.dockerPath": "podman"
+}
+```
+
+### Open the container
+
+1. Open the `python-next/` folder in VS Code.
+2. When prompted, click **Reopen in Container** (or run `Dev Containers: Reopen in Container` from the command palette).
+3. `postCreate.sh` runs automatically — it sets up dotfiles and installs Claude Code, Codex, and Playwright into the persistent home volume.
+
+The following VS Code extensions are installed automatically: Python, Pylance, debugpy, Ruff, ESLint, Prettier, Tailwind CSS, GitLens, GitHub Copilot, GitHub Actions, EditorConfig, Even Better TOML, YAML, Claude Code, and OpenAI Codex.
+
+### Quick setup with devcontainer-init
+
+If you have the dotfiles installed, run `devcontainer-init` from any project directory:
+
+```bash
+cd ~/src/myproject
+devcontainer-init
+```
+
+It prompts you to choose a config and setup mode (image reference or full copy), shows a colored diff if `.devcontainer/` already exists, and offers to build the image if needed.
+
+### Using this container in a new project
+
+**Option A — Local image reference (recommended for reuse):**
+
+```bash
+# 1. Build the image once (from this repo)
+cd ~/src/devcontainers/python-next
+podman build -t python-next:latest .
+
+# 2. In your new project
+mkdir -p ~/src/myproject/.devcontainer
+```
+
+Create `~/src/myproject/.devcontainer/devcontainer.json`:
+
+```json
+{
+  "name": "myproject",
+  "image": "python-next:latest",
+  "remoteUser": "dev",
+  "runArgs": ["--userns=keep-id"],
+  "mounts": [
+    {
+      "source": "myproject-home",
+      "target": "/home/dev",
+      "type": "volume"
+    }
+  ],
+  "postCreateCommand": "/usr/local/bin/postCreate.sh"
+}
+```
+
+```bash
+# 3. Open in VSCode
+code ~/src/myproject
+# → VSCode prompts "Reopen in Container" → click it
+```
+
+**Option B — Copy config (self-contained, no local image needed):**
+
+```bash
+cp -r ~/src/devcontainers/python-next/.devcontainer ~/src/myproject/
+cp ~/src/devcontainers/python-next/Dockerfile ~/src/myproject/
+cp ~/src/devcontainers/python-next/setup-dotfiles.sh ~/src/myproject/
+cp ~/src/devcontainers/python-next/postCreate.sh ~/src/myproject/
+cp ~/src/devcontainers/python-next/install-tools.sh ~/src/myproject/
+# Then open ~/src/myproject in VSCode
+```
+
+The copied `devcontainer.json` uses `"build": { "context": ".." }` which resolves to `myproject/Dockerfile`. ✓
+
+### Updating Claude/Codex
+
+Claude Code, Codex, and Playwright are installed into the persistent `python-next-home` volume, not baked into the image. Update them anytime from inside the running container without rebuilding:
+
+```bash
+update-tools
+```
+
+### Updating the base image
+
+To update Python versions, system tools, or other image-level changes, rebuild and trigger "Rebuild Container" in VSCode:
+
+```bash
+cd ~/src/devcontainers/python-next
+podman build -t python-next:latest .
+# In VSCode: Cmd+Shift+P → "Dev Containers: Rebuild Container"
+```
+
+Your `python-next-home` volume is preserved across rebuilds, so Claude/Codex/Playwright don't need reinstalling.
+
+## OAuth2 Browser Forwarding
+
+Tools like Claude Code that require browser-based OAuth flows use [oauth2-forwarder](https://github.com/sam-mfb/oauth2-forwarder) to proxy the browser open from inside the container to your host browser.
+
+**1. Install oauth2-forwarder on your host** (one-time setup):
+
+```bash
+npm install -g oauth2-forwarder
+```
+
+**2. Start the server on your host** (before running the container):
+
+```bash
+o2f-server
+# Prints something like: Listening on port 9999
+```
+
+**3. Pass the server address into the container:**
+
+```bash
+podman run --rm -it \
+  --userns=keep-id \
+  --hostname=python-next \
+  -e TERM=xterm-256color \
+  -v /etc/localtime:/etc/localtime:ro \
+  -v "$(pwd):/workspaces:z" \
+  -v python-next-home:/home/dev \
+  -e OAUTH2_FORWARDER_SERVER="host.containers.internal:9999" \
+  python-next
+```
+
+The container has `BROWSER=o2f-browser` set by default, so any tool that respects the `BROWSER` env var will automatically route through the forwarder.
+
+## Playwright / Browser Automation
+
+Playwright is installed as a `uv` tool on first run (via `install-tools.sh`). No browser binaries are installed in the container — instead, Playwright connects to Chrome running on your host via the Chrome DevTools Protocol (CDP).
+
+**1. Launch Chrome on your host with remote debugging enabled:**
+
+```bash
+# macOS
+/Applications/Google\ Chrome.app/Contents/MacOS/Google\ Chrome \
+  --remote-debugging-port=9222 \
+  --no-first-run \
+  --no-default-browser-check
+```
+
+**2. Verify the connection from inside the container:**
+
+```bash
+curl http://host.containers.internal:9222/json/version
+```
+
+Should return Chrome's version JSON. If `host.containers.internal` doesn't resolve, find the gateway IP with `ip route show default | awk '{print $3}'` and use that instead.
+
+**3. Connect from Python:**
+
+```python
+from playwright.sync_api import sync_playwright
+
+with sync_playwright() as p:
+    browser = p.chromium.connect_over_cdp("http://host.containers.internal:9222")
+
+    # Use the existing browser tab
+    page = browser.contexts[0].pages[0]
+
+    # Or open a new tab in the existing browser window
+    # page = browser.contexts[0].new_page()
+
+    page.goto("https://example.com")
+    print(page.title())
+```
+
+**4. For project-level usage**, add Playwright to your project instead of relying on the global tool:
+
+```bash
+uv add playwright
+```
+
+Port `9222` is forwarded automatically by VS Code Dev Containers (configured in `devcontainer.json`). When running via `podman run` directly, pass `-p 9222:9222` if you need to expose it, though Podman rootless containers can reach the host at `host.containers.internal` without explicit port mapping.
+
+## Environment Variables
+
+| Variable | Default | Description |
+|---|---|---|
+| `PROJECT_DIR` | (required) | Host path mounted as `/workspaces` |
+| `DOTFILES_REPO` | (see setup-dotfiles.sh) | Git URL of your dotfiles repo, e.g. `https://github.com/youruser/dotfiles.git` |
+| `DOTFILES_ROOT` | `/opt/dotfiles` | Path to dotfiles inside the container (cloned automatically) |
+| `TERM` | `xterm-256color` | Terminal type; ensures proper color support |
+| `BROWSER` | `o2f-browser` | Browser command; routes OAuth flows to host via oauth2-forwarder |
+| `OAUTH2_FORWARDER_SERVER` | (unset) | Host address for oauth2-forwarder, e.g. `host.containers.internal:9999` |
+
+## Python Versions
+
+All three Python versions are managed by `uv` and available immediately:
+
+```bash
+# List available versions
+uv python list
+
+# Create a virtualenv with a specific version
+uv venv --python 3.13 .venv
+
+# Run a script with a specific version
+uv run --python 3.14 script.py
+
+# Pin a project to a version
+echo "3.13" > .python-version
+uv venv
+```
+
+## Included Tools
+
+**Python:** uv (version manager + package manager); use `uvx <tool>` to run tools like `black`, `ruff`, `mypy`, `pytest`, `ipython` without a global install, or `uv add` to add them to a project
+
+**Node.js:** yarn, pnpm, typescript, eslint, prettier, create-next-app
+
+**CLI:** Claude Code, OpenAI Codex, Playwright (all installed on first run into the persistent home volume), oauth2-forwarder, git, git-lfs, gh (GitHub CLI), zsh (Prezto), vim, neovim, tmux, ripgrep, fd, fzf, jq, htop, strace, lsof, tree, man
+
+**Networking:** iputils (ping), iproute (ip/ss), bind-utils (dig/nslookup), net-tools (netstat)

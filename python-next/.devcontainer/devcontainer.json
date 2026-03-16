@@ -1,0 +1,45 @@
+{
+  "name": "python-next",
+  "build": {
+    "context": "..",
+    "dockerfile": "../Dockerfile"
+  },
+  "remoteUser": "dev",
+  "runArgs": ["--userns=keep-id", "--hostname=python-next"],
+  "mounts": [
+    "type=bind,source=/etc/localtime,target=/etc/localtime,ro",
+    {
+      "type": "volume",
+      "source": "python-next-home",
+      "target": "/home/dev"
+    }
+  ],
+  // Chrome DevTools Protocol port — used by Playwright for browser debugging
+  "forwardPorts": [9222],
+  "postCreateCommand": "/usr/local/bin/postCreate.sh",
+  "remoteEnv": {
+    "TERM": "xterm-256color"
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-python.python",
+        "ms-python.vscode-pylance",
+        "ms-python.debugpy",
+        "charliermarsh.ruff",
+        "dbaeumer.vscode-eslint",
+        "esbenp.prettier-vscode",
+        "bradlc.vscode-tailwindcss",
+        "eamodio.gitlens",
+        "github.copilot",
+        "github.copilot-chat",
+        "github.vscode-github-actions",
+        "editorconfig.editorconfig",
+        "tamasfe.even-better-toml",
+        "redhat.vscode-yaml",
+        "anthropics.claude-code",
+        "openai.openai-codex"
+      ]
+    }
+  }
+}
