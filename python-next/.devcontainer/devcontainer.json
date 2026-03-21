@@ -10,7 +10,7 @@
     "type=bind,source=/etc/localtime,target=/etc/localtime,ro",
     {
       "type": "volume",
-      "source": "python-next-home",
+      "source": "home-python-next",
       "target": "/home/dev"
     }
   ],

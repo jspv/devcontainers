@@ -1,0 +1,188 @@
+#!/usr/bin/env bash
+#
+# devcontainer-connect
+#
+# Connects to the running devcontainer for the current directory.
+# Reads .devcontainer/devcontainer.json to identify the container,
+# then execs into it via podman.
+#
+# USAGE:
+#
+#   $ devcontainer-connect
+#   # => connects to the devcontainer for the current directory
+#
+#   $ devcontainer-connect /path/to/project
+#   # => connects to the devcontainer for the given directory
+
+set -euo pipefail
+
+# ── helpers ───────────────────────────────────────────────────────────────────
+
+die() {
+  echo "error: $*" >&2
+  exit 1
+}
+
+# grep that never fails (returns empty string when no match)
+jgrep() {
+  grep -o "$1" "$2" | head -1 | sed "$3" || true
+}
+
+# ── args ──────────────────────────────────────────────────────────────────────
+
+TARGET_DIR="${1:-$PWD}"
+[[ -d "$TARGET_DIR" ]] || die "directory not found: $TARGET_DIR"
+TARGET_DIR="$(cd "$TARGET_DIR" && pwd)"
+
+# ── read devcontainer.json ────────────────────────────────────────────────────
+
+JSON="$TARGET_DIR/.devcontainer/devcontainer.json"
+[[ -f "$JSON" ]] || die "no .devcontainer/devcontainer.json found in $TARGET_DIR"
+
+REMOTE_USER="$(jgrep '"remoteUser"[[:space:]]*:[[:space:]]*"[^"]*"' "$JSON" 's/.*"remoteUser"[[:space:]]*:[[:space:]]*"//;s/"//')"
+REMOTE_USER="${REMOTE_USER:-dev}"
+
+HOSTNAME_VAL="$(jgrep '"--hostname=[^"]*"' "$JSON" 's/"--hostname=//;s/"//')"
+
+WORKSPACE_SRC="$(jgrep '"workspaceMount"[^"]*"source=[^,]*' "$JSON" 's/.*source=//')"
+
+# image mode: explicit image reference
+IMAGE="$(jgrep '"image"[[:space:]]*:[[:space:]]*"[^"]*"' "$JSON" 's/.*"image"[[:space:]]*:[[:space:]]*"//;s/"//')"
+
+# build/copy mode: derive image name from "name" field, dockerfile/context for building
+DEV_NAME="$(jgrep '"name"[[:space:]]*:[[:space:]]*"[^"]*"' "$JSON" 's/.*"name"[[:space:]]*:[[:space:]]*"//;s/"//')"
+BUILD_DOCKERFILE="$(jgrep '"dockerfile"[[:space:]]*:[[:space:]]*"[^"]*"' "$JSON" 's/.*"dockerfile"[[:space:]]*:[[:space:]]*"//;s/"//')"
+
+HOME_VOLUME="$(jgrep '"source"[[:space:]]*:[[:space:]]*"home-[^"]*"' "$JSON" 's/.*"source"[[:space:]]*:[[:space:]]*"//;s/"//')"
+
+# Extract the mount target for the home volume (path inside the container)
+HOME_VOLUME_TARGET="$(grep -A5 '"source"[[:space:]]*:[[:space:]]*"home-' "$JSON" | grep -m1 '"target"' | sed 's/.*"target"[[:space:]]*:[[:space:]]*"//;s/".*//')"
+HOME_VOLUME_TARGET="${HOME_VOLUME_TARGET:-/home/dev}"
+
+WORKSPACE_FOLDER="$(jgrep '"workspaceFolder"[[:space:]]*:[[:space:]]*"[^"]*"' "$JSON" 's/.*"workspaceFolder"[[:space:]]*:[[:space:]]*"//;s/"//')"
+
+# Build env args from remoteEnv in devcontainer.json, then override with
+# the actual host TERM and always inject login identity vars.
+ENV_ARGS=()
+_in_env=0
+while IFS= read -r _line; do
+  if [[ "$_line" =~ '"remoteEnv"' ]]; then _in_env=1; continue; fi
+  if [[ $_in_env -eq 1 ]]; then
+    [[ "$_line" =~ ^[[:space:]]*\} ]] && break
+    if [[ "$_line" =~ \"([^\"]+)\"[[:space:]]*:[[:space:]]*\"([^\"]*)\" ]]; then
+      ENV_ARGS+=(-e "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}")
+    fi
+  fi
+done < "$JSON"
+ENV_ARGS+=(-e "TERM=${TERM:-xterm-256color}" -e "USER=$REMOTE_USER" -e "LOGNAME=$REMOTE_USER")
+
+# ── find the container ────────────────────────────────────────────────────────
+
+command -v podman &>/dev/null || die "podman not found"
+
+CID=""
+
+# Strategy 1: container name matches hostname
+[[ -n "$HOSTNAME_VAL" ]] && CID="$(podman ps -q --filter "name=^${HOSTNAME_VAL}$" 2>/dev/null | head -1 || true)"
+
+# Strategy 2: VS Code Dev Containers label
+if [[ -z "$CID" ]]; then
+  CID="$(podman ps -q --filter "label=devcontainer.local_folder=$TARGET_DIR" 2>/dev/null | head -1 || true)"
+fi
+
+# Strategy 3: running container with a bind mount whose source is TARGET_DIR
+if [[ -z "$CID" ]]; then
+  while IFS= read -r id; do
+    if podman inspect "$id" --format '{{range .Mounts}}{{.Source}}{{"\n"}}{{end}}' 2>/dev/null \
+        | grep -qxF "$TARGET_DIR"; then
+      CID="$id"
+      break
+    fi
+  done < <(podman ps -q 2>/dev/null || true)
+fi
+
+# Strategy 4: match by workspaceMount source from devcontainer.json
+if [[ -z "$CID" && -n "$WORKSPACE_SRC" && "$WORKSPACE_SRC" != "$TARGET_DIR" ]]; then
+  while IFS= read -r id; do
+    if podman inspect "$id" --format '{{range .Mounts}}{{.Source}}{{"\n"}}{{end}}' 2>/dev/null \
+        | grep -qxF "$WORKSPACE_SRC"; then
+      CID="$id"
+      break
+    fi
+  done < <(podman ps -q 2>/dev/null || true)
+fi
+
+# Strategy 5: match by hostname
+if [[ -z "$CID" && -n "$HOSTNAME_VAL" ]]; then
+  while IFS= read -r id; do
+    h="$(podman inspect "$id" --format '{{.Config.Hostname}}' 2>/dev/null || true)"
+    if [[ "$h" == "$HOSTNAME_VAL" ]]; then
+      CID="$id"
+      break
+    fi
+  done < <(podman ps -q 2>/dev/null || true)
+fi
+
+# ── check for stopped container ───────────────────────────────────────────────
+
+if [[ -z "$CID" && -n "$HOSTNAME_VAL" ]]; then
+  STOPPED_CID="$(podman ps -aq --filter "name=^${HOSTNAME_VAL}$" 2>/dev/null | head -1 || true)"
+  if [[ -n "$STOPPED_CID" ]]; then
+    echo "Starting stopped container $HOSTNAME_VAL ..."
+    podman start "$STOPPED_CID" >/dev/null
+    exec podman exec -it \
+      "${ENV_ARGS[@]}" \
+      ${WORKSPACE_FOLDER:+-w "$WORKSPACE_FOLDER"} \
+      -u "$REMOTE_USER" "$STOPPED_CID" zsh
+  fi
+fi
+
+if [[ -z "$CID" ]]; then
+  PROJECT_NAME="$(basename "$TARGET_DIR")"
+  WS_SRC="${WORKSPACE_SRC:-$TARGET_DIR}"
+
+  # In build/copy mode there is no "image" field; use <name>:latest as the tag
+  [[ -z "$IMAGE" && -n "$DEV_NAME" ]] && IMAGE="$DEV_NAME:latest"
+  [[ -z "$IMAGE" ]] && die "could not determine image name from devcontainer.json"
+
+  echo "No running container found for $TARGET_DIR"
+  [[ -n "$HOSTNAME_VAL" ]] && echo "  hostname: $HOSTNAME_VAL"
+
+  # If the image doesn't exist and we have a build block, offer to build it first
+  if ! podman image exists "$IMAGE" 2>/dev/null; then
+    if [[ -n "$BUILD_DOCKERFILE" ]]; then
+      echo ""
+      echo "Image $IMAGE not found."
+      read -r -p "Build it now? [Y/n] " answer
+      [[ -z "$answer" || "$answer" =~ ^[Yy]$ ]] || { echo "Aborted."; exit 0; }
+      echo "Building $IMAGE ..."
+      (cd "$TARGET_DIR/.devcontainer" && podman build -t "$IMAGE" -f "$BUILD_DOCKERFILE" .) \
+        || die "build failed"
+    else
+      die "image $IMAGE not found - build it first"
+    fi
+  fi
+
+  echo ""
+  read -r -p "Start container now? [Y/n] " answer
+  [[ -z "$answer" || "$answer" =~ ^[Yy]$ ]] || { echo "Aborted."; exit 0; }
+
+  RUN_ARGS=(-it --rm)
+  grep -q '"--userns=keep-id"' "$JSON" && RUN_ARGS+=(--userns=keep-id) || true
+  [[ -n "$HOSTNAME_VAL" ]] && RUN_ARGS+=(--name="$HOSTNAME_VAL" --hostname="$HOSTNAME_VAL")
+  RUN_ARGS+=(-v /etc/localtime:/etc/localtime:ro)
+  [[ -n "$HOME_VOLUME" ]] && RUN_ARGS+=(-v "$HOME_VOLUME:$HOME_VOLUME_TARGET")
+  RUN_ARGS+=(-v "$WS_SRC:/workspaces/$PROJECT_NAME")
+  RUN_ARGS+=(-w "/workspaces/$PROJECT_NAME")
+  RUN_ARGS+=("${ENV_ARGS[@]}")
+  # Pass only zsh — the Dockerfile ENTRYPOINT already invokes entrypoint.sh
+  RUN_ARGS+=("$IMAGE" zsh)
+
+  exec podman run "${RUN_ARGS[@]}"
+fi
+
+echo "Connecting to $CID as $REMOTE_USER ..."
+exec podman exec -it \
+  "${ENV_ARGS[@]}" \
+  ${WORKSPACE_FOLDER:+-w "$WORKSPACE_FOLDER"} \
+  -u "$REMOTE_USER" "$CID" zsh

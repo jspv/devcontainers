@@ -26,7 +26,7 @@ devcontainers/
 
 ### Key Design Decisions
 
-- **Persistent home volume**: `/home/dev` is a named volume (`python-next-home`), so user-installed tools (npm globals, uv tools) survive container recreation. The Dockerfile must not put anything in `/home/dev` that needs to persist — the volume overlay hides it.
+- **Persistent home volume**: `/home/dev` is a named volume following the `home-<hostname>` convention (e.g., `home-python-next`), so user-installed tools (npm globals, uv tools) survive container recreation. The Dockerfile must not put anything in `/home/dev` that needs to persist — the volume overlay hides it. Home volumes are shared across projects when you want a consistent environment.
 - **Dotfiles cloned at runtime**: `setup-dotfiles.sh` clones `$DOTFILES_REPO` to `/opt/dotfiles` (owned by `dev` user, created in Dockerfile). The dotfiles repo's own `script/bootstrap -f` handles all symlinking. This keeps dotfiles fresh without baking them into the image.
 - **Two entry paths**: `postCreate.sh` runs for VS Code Dev Containers; `entrypoint.sh` runs for `podman run`. Both call the same setup scripts, but entrypoint gates on first-run detection.
 - **Scripts live in `/usr/local/bin/`**: All scripts are COPY'd into the image at `/usr/local/bin/` so they're available regardless of volume state.
@@ -53,3 +53,9 @@ make TAG=dev    # override tag
 ## devcontainer-init
 
 The `devcontainer-init` script runs on the **host** (not inside the container). It discovers configs in `~/src/devcontainers/`, prompts for image-ref vs copy mode, shows colored diffs for existing configs, and optionally triggers a build.
+
+## devcontainer-connect
+
+The `devcontainer-connect` script (and its PowerShell equivalent `devcontainer-connect.ps1`) runs on the **host** to attach a terminal to the already-running container for the current (or specified) directory. It reads `.devcontainer/devcontainer.json` to identify the container, trying four strategies in order: VS Code label, bind-mount source matching the project path, workspaceMount source from the JSON, and hostname from runArgs. Execs `zsh` as the `remoteUser` (defaults to `dev`). Both files must be kept in sync.
+
+A PowerShell equivalent (`devcontainer-init.ps1`) exists for Windows. **`devcontainer-init` and `devcontainer-init.ps1` must be kept in sync** — any feature added to one must be added to both. **All `.ps1` files must use ASCII-only characters.** Windows PowerShell 5.1 reads `.ps1` files without a BOM using the system default encoding (CP1252), which misinterprets UTF-8 characters — for example, em-dashes and box-drawing characters get decoded as CP1252 sequences that include smart quotes, which PowerShell treats as string delimiters and cause parse errors.

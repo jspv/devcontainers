@@ -12,10 +12,13 @@
 #
 #   $ devcontainer-init /path/to/project
 #   # => sets up devcontainer in the given directory
+#
+#   $ devcontainer-init -d /path/to/devcontainers /path/to/project
+#   # => uses the given devcontainers repo location
 
 set -euo pipefail
 
-DEVCONTAINERS_DIR="$HOME/src/devcontainers"
+DEVCONTAINERS_DIR="${DEVCONTAINER_REPO:-$HOME/src/devcontainers}"
 
 # ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -53,13 +56,19 @@ show_diff() {
 }
 
 usage() {
-  echo "Usage: devcontainer-init [path]"
+  echo "Usage: devcontainer-init [-d dir] [path]"
   echo ""
   echo "Scaffolds .devcontainer/ for a project using a config from"
-  echo "$DEVCONTAINERS_DIR."
+  echo "the devcontainers repo."
   echo ""
   echo "Options:"
+  echo "  -d, --dir     Path to devcontainers repo (overrides \$DEVCONTAINER_REPO and default)"
   echo "  -h, --help    Show this help message and exit"
+  echo ""
+  echo "Resolution order for devcontainers repo location:"
+  echo "  1. -d / --dir flag"
+  echo "  2. \$DEVCONTAINER_REPO environment variable"
+  echo "  3. ~/src/devcontainers (default)"
   exit 0
 }
 
@@ -70,6 +79,11 @@ TARGET_DIR=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -h|--help) usage ;;
+    -d|--dir)
+      [[ $# -gt 1 ]] || die "$1 requires an argument"
+      DEVCONTAINERS_DIR="$2"
+      shift
+      ;;
     -*) die "unknown option: $1" ;;
     *)
       [[ -n "$TARGET_DIR" ]] && die "too many arguments"
@@ -83,6 +97,12 @@ TARGET_DIR="${TARGET_DIR:-$PWD}"
 [[ -d "$TARGET_DIR" ]] || die "directory not found: $TARGET_DIR"
 TARGET_DIR="$(cd "$TARGET_DIR" && pwd)"   # absolute path
 
+# ── dependency checks ─────────────────────────────────────────────────────────
+
+if ! command -v git >/dev/null 2>&1; then
+  echo "warning: git not found — colored diff display will be unavailable" >&2
+fi
+
 # ── pick config ───────────────────────────────────────────────────────────────
 
 [[ -d "$DEVCONTAINERS_DIR" ]] || die "devcontainers directory not found: $DEVCONTAINERS_DIR"
@@ -90,7 +110,9 @@ TARGET_DIR="$(cd "$TARGET_DIR" && pwd)"   # absolute path
 configs=()
 while IFS= read -r _cfg; do
   configs+=("$_cfg")
-done < <(find "$DEVCONTAINERS_DIR" -mindepth 1 -maxdepth 1 -type d -not -name '.*' -exec basename {} \; | sort)
+done < <(find "$DEVCONTAINERS_DIR" -mindepth 1 -maxdepth 1 -type d -not -name '.*' | while IFS= read -r _dir; do
+  [[ -d "$_dir/.devcontainer" ]] && basename "$_dir"
+done | sort)
 
 [[ ${#configs[@]} -gt 0 ]] || die "no configs found in $DEVCONTAINERS_DIR"
 
@@ -136,6 +158,22 @@ sanitize_hostname() {
   echo "$1" | tr '[:upper:]' '[:lower:]' | tr -cs '[:alnum:]-' '-' | sed 's/^-//;s/-$//' | cut -c1-63
 }
 
+# Reads JSON from stdin, inserts workspaceMount/workspaceFolder after the first
+# line matching the anchor pattern ($1), using source path ($2) and project name ($3).
+insert_workspace_fields() {
+  local anchor="$1" src="$2" proj="$3"
+  awk -v anchor="$anchor" -v src="$src" -v proj="$proj" '
+    !done && $0 ~ anchor {
+      print
+      print "  \"workspaceMount\": \"source=" src ",target=/workspaces/" proj ",type=bind\","
+      print "  \"workspaceFolder\": \"/workspaces/" proj "\","
+      done=1
+      next
+    }
+    { print }
+  '
+}
+
 HOSTNAME_SAFE="$(sanitize_hostname "$PROJECT_NAME")"
 echo ""
 read -r -p "Hostname [$HOSTNAME_SAFE]: " user_hostname
@@ -145,6 +183,48 @@ if [[ -n "$user_hostname" ]]; then
   echo "Using hostname: $HOSTNAME_SAFE"
 fi
 
+WORKSPACE_SRC="$TARGET_DIR"
+read -r -p "Workspace folder [$WORKSPACE_SRC]: " user_workspace
+if [[ -n "$user_workspace" ]]; then
+  [[ -d "$user_workspace" ]] || die "directory not found: $user_workspace"
+  WORKSPACE_SRC="$(cd "$user_workspace" && pwd)"
+fi
+
+# ── pick home volume ──────────────────────────────────────────────────────────
+
+HOME_VOLUME_DEFAULT="home-$HOSTNAME_SAFE"
+HOME_VOLUME=""
+
+existing_home_vols=()
+if command -v podman &>/dev/null; then
+  while IFS= read -r _vol; do
+    existing_home_vols+=("$_vol")
+  done < <(podman volume ls --format '{{.Name}}' 2>/dev/null | grep '^home-' | sort)
+fi
+
+echo ""
+if [[ ${#existing_home_vols[@]} -gt 0 ]]; then
+  echo "Select home volume:"
+  PS3="Home volume: "
+  select _choice in "${existing_home_vols[@]}" "Create new"; do
+    if [[ "$_choice" == "Create new" ]]; then
+      read -r -p "New home volume name [$HOME_VOLUME_DEFAULT]: " user_vol
+      HOME_VOLUME="${user_vol:-$HOME_VOLUME_DEFAULT}"
+      break
+    elif [[ -n "$_choice" ]]; then
+      HOME_VOLUME="$_choice"
+      break
+    else
+      echo "Invalid selection."
+    fi
+  done
+else
+  read -r -p "Home volume name [$HOME_VOLUME_DEFAULT]: " user_vol
+  HOME_VOLUME="${user_vol:-$HOME_VOLUME_DEFAULT}"
+fi
+
+[[ "$HOME_VOLUME" == home-* ]] || die "home volume name must start with 'home-'"
+
 if [[ "$MODE" == "image" ]]; then
   src_json="$CONFIG_DIR/.devcontainer/devcontainer.json"
   [[ -f "$src_json" ]] || die "source devcontainer.json not found: $src_json"
@@ -153,13 +233,29 @@ if [[ "$MODE" == "image" ]]; then
   PROPOSED_JSON="$(sed \
     -e '/"build":/,/}/d' \
     -e 's/"name":.*/"name": "'"$PROJECT_NAME"'",/' \
-    -e 's/--hostname=[^"]*"/--hostname='"$HOSTNAME_SAFE"'"/' \
+    -e 's/"--hostname=[^"]*"/"--hostname='"$HOSTNAME_SAFE"'", "--name='"$HOSTNAME_SAFE"'"/' \
+    -e 's/"source": "home-[^"]*"/"source": "'"$HOME_VOLUME"'"/' \
     "$src_json")"
   # Insert image line after name
   PROPOSED_JSON="$(echo "$PROPOSED_JSON" \
     | sed '/"name":/a\
   "image": "'"$CONFIG_NAME"':latest",'
   )"
+  # Insert workspaceMount and workspaceFolder after the image line
+  PROPOSED_JSON="$(echo "$PROPOSED_JSON" | insert_workspace_fields '"image":' "$WORKSPACE_SRC" "$PROJECT_NAME")"
+fi
+
+if [[ "$MODE" == "copy" ]]; then
+  _src_json="$CONFIG_DIR/.devcontainer/devcontainer.json"
+  if [[ -f "$_src_json" ]]; then
+    PROPOSED_COPY_JSON="$(sed \
+      -e 's/"name":.*/"name": "'"$PROJECT_NAME"'",/' \
+      -e 's/"--hostname=[^"]*"/"--hostname='"$HOSTNAME_SAFE"'", "--name='"$HOSTNAME_SAFE"'"/' \
+      -e 's/"source": "home-[^"]*"/"source": "'"$HOME_VOLUME"'"/' \
+      -e 's|"context": "\.\."|"context": "."|' \
+      -e 's|"dockerfile": "\.\./|"dockerfile": "|' \
+      "$_src_json" | insert_workspace_fields '"name":' "$WORKSPACE_SRC" "$PROJECT_NAME")"
+  fi
 fi
 
 if [[ -d "$DEVCONTAINER_DIR" ]]; then
@@ -174,21 +270,16 @@ if [[ -d "$DEVCONTAINER_DIR" ]]; then
       HAS_DIFF=1
     fi
   else
-    # copy mode: diff each file that would be written
-    for src_file in "$CONFIG_DIR/Dockerfile" "$CONFIG_DIR/postCreate.sh" \
-                    "$CONFIG_DIR/setup-dotfiles.sh" "$CONFIG_DIR/install-tools.sh" \
-                    "$CONFIG_DIR/update-tools.sh" "$CONFIG_DIR/entrypoint.sh"; do
-      [[ -f "$src_file" ]] || continue
-      dest="$TARGET_DIR/$(basename "$src_file")"
+    # copy mode: diff all non-hidden regular files into .devcontainer/
+    while IFS= read -r src_file; do
+      dest="$DEVCONTAINER_DIR/$(basename "$src_file")"
       content="$(cat "$src_file")"
       if show_diff "$dest" "$content"; then
         HAS_DIFF=1
       fi
-    done
-    src_json="$CONFIG_DIR/.devcontainer/devcontainer.json"
-    if [[ -f "$src_json" ]]; then
-      content="$(cat "$src_json")"
-      if show_diff "$DEVCONTAINER_JSON" "$content"; then
+    done < <(find "$CONFIG_DIR" -maxdepth 1 -type f -not -name '.*' | sort)
+    if [[ -n "${PROPOSED_COPY_JSON:-}" ]]; then
+      if show_diff "$DEVCONTAINER_JSON" "$PROPOSED_COPY_JSON"; then
         HAS_DIFF=1
       fi
     fi
@@ -212,21 +303,16 @@ if [[ "$MODE" == "image" ]]; then
   printf '%s\n' "$PROPOSED_JSON" > "$DEVCONTAINER_JSON"
   echo "✓ Wrote $DEVCONTAINER_JSON"
 else
-  # copy mode: scripts (Dockerfile, postCreate.sh, etc.) go to the project root,
-  # mirroring the source repo layout where those files live alongside .devcontainer/.
-  for src_file in "$CONFIG_DIR/Dockerfile" "$CONFIG_DIR/postCreate.sh" \
-                  "$CONFIG_DIR/setup-dotfiles.sh" "$CONFIG_DIR/install-tools.sh" \
-                  "$CONFIG_DIR/update-tools.sh" "$CONFIG_DIR/entrypoint.sh"; do
-    [[ -f "$src_file" ]] || continue
-    dest="$TARGET_DIR/$(basename "$src_file")"
+  # copy mode: all non-hidden regular files go into .devcontainer/
+  while IFS= read -r src_file; do
+    dest="$DEVCONTAINER_DIR/$(basename "$src_file")"
     cp "$src_file" "$dest"
     chmod --reference="$src_file" "$dest" 2>/dev/null || chmod "$(stat -f '%A' "$src_file")" "$dest" 2>/dev/null || true
-    echo "✓ Copied $(basename "$src_file")"
-  done
-  src_json="$CONFIG_DIR/.devcontainer/devcontainer.json"
-  if [[ -f "$src_json" ]]; then
-    cp "$src_json" "$DEVCONTAINER_JSON"
-    echo "✓ Copied .devcontainer/devcontainer.json"
+    echo "✓ Copied .devcontainer/$(basename "$src_file")"
+  done < <(find "$CONFIG_DIR" -maxdepth 1 -type f -not -name '.*' | sort)
+  if [[ -n "${PROPOSED_COPY_JSON:-}" ]]; then
+    printf '%s\n' "$PROPOSED_COPY_JSON" > "$DEVCONTAINER_JSON"
+    echo "✓ Wrote .devcontainer/devcontainer.json"
   fi
 fi
 

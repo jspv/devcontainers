@@ -11,6 +11,7 @@ RUN dnf install -y \
 
 # Core dev tools
 RUN dnf install -y \
+    glibc-langpack-en \
     git \
     git-lfs \
     zsh \
@@ -60,10 +61,14 @@ RUN dnf install -y \
     man-pages \
     bash-completion \
     cowsay \
+    perl-Time-HiRes \
     && dnf clean all
 
 # GitHub CLI
 RUN dnf install -y gh && dnf clean all
+
+# AWS CLI v2
+RUN dnf install -y awscli2 && dnf clean all
 
 # uv (fast Python package manager)
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /usr/local/bin/
@@ -80,7 +85,8 @@ RUN npm install -g \
     eslint \
     prettier \
     create-next-app \
-    diff-so-fancy
+    diff-so-fancy \
+    aws-cdk
 
 
 # OAuth2 forwarder — proxies browser-based OAuth flows from inside the container
@@ -113,6 +119,7 @@ RUN ARCH=$(uname -m) && \
     mv /usr/local/bin/gitstatusd-linux-${ARCH} /usr/local/bin/gitstatusd
 ENV GITSTATUS_DAEMON=/usr/local/bin/gitstatusd
 
+ENV LANG=en_US.UTF-8
 ENV SHELL=/bin/zsh
 ENV BROWSER=o2f-browser
 
