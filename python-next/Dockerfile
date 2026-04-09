@@ -125,7 +125,7 @@ ENV BROWSER=o2f-browser
 
 USER dev
 
-# User-local npm prefix so claude (and any other per-user npm globals) land in
+# User-local npm prefix so per-user npm globals (codex, etc.) land in
 # the persistent dev-homedir volume rather than the read-only image layer.
 ENV NPM_CONFIG_PREFIX=/home/dev/.npm-global
 ENV PATH="/home/dev/.npm-global/bin:${PATH}"

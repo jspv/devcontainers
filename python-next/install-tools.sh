@@ -4,10 +4,10 @@
 # Installs Claude Code, Codex, and Playwright if not already present.
 # Called by both entrypoint.sh (podman run) and postCreate.sh (VS Code).
 
-# Claude Code
+# Claude Code (native binary — auto-updates in the background)
 if ! command -v claude &>/dev/null; then
     echo "Installing Claude Code..."
-    npm install -g @anthropic-ai/claude-code@latest
+    curl -fsSL https://claude.ai/install.sh | bash
 fi
 
 # Codex
