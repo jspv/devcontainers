@@ -132,7 +132,7 @@ The copied `devcontainer.json` uses `"build": { "context": ".." }` which resolve
 
 ### Updating Claude/Codex
 
-Claude Code, Codex, and Playwright are installed into the persistent `python-next-home` volume, not baked into the image. Update them anytime from inside the running container without rebuilding:
+Claude Code, Codex, and Playwright are installed into the persistent `python-next-home` volume, not baked into the image. The Rust toolchain and the `clauth` and `rtk` binaries are baked into the image under `/opt/cargo` and `/opt/rustup`; `update-tools` also refreshes Rust, `clauth` and `rtk`. Update everything anytime from inside the running container without rebuilding:
 
 ```bash
 update-tools
@@ -186,6 +186,12 @@ The container has `BROWSER=o2f-browser` set by default, so any tool that respect
 ## Playwright / Browser Automation
 
 Playwright is installed as a `uv` tool on first run (via `install-tools.sh`). No browser binaries are installed in the container — instead, Playwright connects to Chrome running on your host via the Chrome DevTools Protocol (CDP).
+
+If a project would rather run Chromium inside the container, the image already includes the shared libraries Chromium needs (Fedora equivalents of Playwright's apt-only `--with-deps`). Download the browser per project, since its version is tied to that project's Playwright version:
+
+```bash
+npx playwright install chromium    # re-run after bumping @playwright/test
+```
 
 **1. Launch Chrome on your host with remote debugging enabled:**
 
@@ -266,6 +272,8 @@ uv venv
 **Python:** uv (version manager + package manager); use `uvx <tool>` to run tools like `black`, `ruff`, `mypy`, `pytest`, `ipython` without a global install, or `uv add` to add them to a project
 
 **Node.js:** yarn, pnpm, typescript, eslint, prettier, create-next-app
+
+**Rust:** rustup (minimal profile, stable) with `CARGO_HOME=/opt/cargo` and `RUSTUP_HOME=/opt/rustup`, plus the latest `clauth` (crates.io) and `rtk` (built from the default branch of `github.com/rtk-ai/rtk`). Both are unpinned; the layer is cached, so use `podman build --no-cache` to pick up newer versions. Note: `cargo install rtk` from crates.io is an unrelated crate.
 
 **CLI:** Claude Code, OpenAI Codex, Playwright (all installed on first run into the persistent home volume), oauth2-forwarder, git, git-lfs, gh (GitHub CLI), zsh (Prezto), vim, neovim, tmux, ripgrep, fd, fzf, jq, htop, strace, lsof, tree, man
 

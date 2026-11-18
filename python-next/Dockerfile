@@ -64,11 +64,43 @@ RUN dnf install -y \
     perl-Time-HiRes \
     && dnf clean all
 
+# Shared libraries Chromium needs to launch (Playwright-downloaded browsers).
+# Playwright's --with-deps only supports apt, so install the Fedora equivalents
+# here. The browser itself is downloaded per project (its version is tied to
+# the project's @playwright/test version): npx playwright install chromium
+RUN dnf install -y \
+    alsa-lib \
+    atk \
+    at-spi2-atk \
+    at-spi2-core \
+    dbus-libs \
+    mesa-libgbm \
+    nspr \
+    nss \
+    libXcomposite \
+    libXdamage \
+    libXext \
+    libXfixes \
+    libXrandr \
+    cairo \
+    cups-libs \
+    pango \
+    libxkbcommon \
+    && dnf clean all
+
 # GitHub CLI
 RUN dnf install -y gh && dnf clean all
 
 # AWS CLI v2
 RUN dnf install -y awscli2 && dnf clean all
+
+# Podman CLI inside the devcontainer. Installing it does not by itself make
+# nested containers work: with the default `--userns=keep-id` launch they fail
+# (no /dev/fuse or /dev/net/tun, and `crun: mount proc: Permission denied`).
+# Adding subuid/subgid ranges makes it worse under keep-id (newuidmap is not
+# permitted), so none are configured. Use it as a client for a remote Podman
+# (podman --remote / CONTAINER_HOST), or relax the container's launch options.
+RUN dnf install -y podman && dnf clean all
 
 # uv (fast Python package manager)
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /usr/local/bin/
@@ -101,6 +133,11 @@ RUN useradd -m -s /bin/zsh -u 501 dev \
 # Create dotfiles directory (cloned at runtime by setup-dotfiles.sh)
 RUN mkdir -p /opt/dotfiles && chown dev:dev /opt/dotfiles
 
+# Rust toolchain + cargo binaries live outside /home/dev (the home volume would
+# hide anything baked there). Owned by dev so `rustup update` / `cargo install`
+# work at runtime.
+RUN mkdir -p /opt/cargo /opt/rustup && chown dev:dev /opt/cargo /opt/rustup
+
 # Install dotfiles setup + entrypoint scripts to a fixed location outside
 # the home volume so they're always available regardless of volume state
 COPY setup-dotfiles.sh /usr/local/bin/setup-dotfiles.sh
@@ -129,6 +166,24 @@ USER dev
 # the persistent dev-homedir volume rather than the read-only image layer.
 ENV NPM_CONFIG_PREFIX=/home/dev/.npm-global
 ENV PATH="/home/dev/.npm-global/bin:${PATH}"
+
+# Rust (rustup, minimal profile) + cargo-installed tools, baked into the image.
+# --no-modify-path: don't touch shell profiles (they're symlinks into the
+# dotfiles repo); PATH is set here instead so non-interactive shells see it.
+# clauth and rtk are intentionally unpinned: a fresh build gets the latest of
+# each (clauth from crates.io, rtk from the repo's default branch). rtk must be
+# installed from git (the crates.io "rtk" is an unrelated crate), and the
+# trailing `rtk` selects the binary since the repo has more than one.
+# This layer is cached, so use `podman build --no-cache` (or `update-tools`
+# inside a running container) to pick up newer releases.
+ENV RUSTUP_HOME=/opt/rustup
+ENV CARGO_HOME=/opt/cargo
+ENV PATH="/opt/cargo/bin:${PATH}"
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+        | sh -s -- -y --profile minimal --no-modify-path \
+    && cargo install clauth --locked \
+    && cargo install --git https://github.com/rtk-ai/rtk --locked rtk \
+    && rm -rf /opt/cargo/registry /opt/cargo/git
 
 WORKDIR /workspaces
 
