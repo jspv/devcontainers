@@ -46,7 +46,6 @@ recreate the machine, build the image, reopen the devcontainer; nothing of value
 - Bulky or high-churn data going through the shared folder (virtio-fs): we have seen
   `Bad file descriptor` on heavy writes and `virtio_fs_enqueue_req() failed -12` in the VM log.
 - The container failing to start because a host folder is missing.
-- Silently losing sessions to Claude Code's 30-day transcript cleanup.
 - Any data from the existing glidepath volume lost during migration.
 
 ## Approaches considered
@@ -109,9 +108,9 @@ everything else is under 40 MB. Mounting all of `/home/dev/.claude` is therefore
 
 ### Claude Code settings
 
-`cleanupPeriodDays` set very high (e.g. 36500) in the mounted `settings.json`, so the Mac copy
-keeps every session. Enforced idempotently by `postCreate.sh` (merge the one key with `jq`,
-leave other settings alone), so new projects get it too.
+Unchanged. Claude Code's default 30-day transcript cleanup stays (owner's decision,
+2026-11-27): sessions on the Mac follow Claude's normal retention, and Time Machine keeps older
+copies for as long as its history reaches back.
 
 ### Guard against project data outside a mount
 
@@ -130,7 +129,7 @@ container's own layer. Two cheap guards:
   `initializeCommand` for its default volume `home-python-next`.
 - `devcontainer-init` (and `devcontainer-init.ps1`, kept in sync, ASCII only) already rewrites
   the home volume name; it must also rewrite the `devcontainer-homes/<volume>` paths.
-- The image gains the interactive-shell guard and the `postCreate.sh` settings step; README and
+- The image gains the interactive-shell guard; README and
   the repo `CLAUDE.md` document the layout. Rebuild and publish the image as usual.
 
 ### glidepath migration (home volume `python-next-home`, a legacy name kept as is)
