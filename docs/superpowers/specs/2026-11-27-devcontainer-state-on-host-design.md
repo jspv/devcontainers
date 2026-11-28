@@ -173,14 +173,10 @@ with the owner's OK, `/Users/jspv/Backups/podman` and `/Users/jspv/podman-rescue
 
 ## AWS (decided by the owner, 2026-11-27)
 
-AWS access is **not** shared between containers and **not** kept across rebuilds: it is granted
-per container, only when that container needs it (`aws login --remote` inside it). No AWS state
-is mounted from the Mac or backed up. Today `/home/dev/.aws` is a dotfiles symlink into the container's
-own clone (`/opt/dotfiles/aws.symlink`): there are no stored keys, only a short-lived login cache
-and a local edit to the tracked `config`, which leaves the clone modified and can make
-`update-tools`' `git pull` conflict. When access is granted, the container's AWS config must be
-written outside the dotfiles clone (for example via `AWS_CONFIG_FILE` pointing at a file in the
-container's home), so the clone stays clean. A rebuilt container starts with no AWS access.
+AWS credentials must never be made available to, or shared between, containers. Access is
+granted per container, only when that container needs it (for example `aws login --remote`
+inside it). This design therefore mounts, copies and backs up no AWS state of any kind, and
+nothing in it may change that.
 
 ## Left to the builder
 

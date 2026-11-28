@@ -17,7 +17,8 @@
 - `containerEnv`, not `remoteEnv`: `HISTFILE=/home/dev/.history/zsh_history`. **Never set `CLAUDE_CONFIG_DIR`** (clauth owns it).
 - `/home/dev/.claude.json` is handled only as Task 1 decides. Never as a symlink.
 - Nothing bulky or high-churn goes through a bind mount. Caches and installed tools stay in the volume.
-- Claude Code's 30-day transcript cleanup stays at its default. No AWS state is mounted, shared or backed up.
+- Claude Code's 30-day transcript cleanup stays at its default.
+- AWS credentials are never made available to, or shared between, containers: no AWS state is mounted, copied or backed up.
 - `devcontainer-init` and `devcontainer-init.ps1` stay in sync, and every `.ps1` file is ASCII only.
 - The Podman VM is shared: never run `podman ... prune`, `rm -f $(podman ps -aq)` or `--all` removals. Remove only containers and volumes you created, by exact name.
 - Commits: no AI author and no `Co-Authored-By`. In glidepath, the message is `V_6.5: <summary>` plus bullets. Push only with the owner's OK.
@@ -105,18 +106,18 @@ git commit -m "python-next: warn about project data outside host mounts"
 **Files:**
 - Modify: `python-next/.devcontainer/devcontainer.json`
 - Create: `python-next/tests/test-template-config.sh`
-- Modify: `python-next/README.md` (new section "Where your data lives": the five mounts, the Mac folder, what's not kept (tools, caches, scratchpads, AWS), Claude's 30-day cleanup, how to grant AWS access in one container (`aws login --remote`; config goes to `/home/dev/.aws-local/config`), and "Recovering after a VM loss": recreate the machine, `make`, reopen the devcontainer)
+- Modify: `python-next/README.md` (new section "Where your data lives": the five mounts, the Mac folder, what's not kept (tools, caches, scratchpads, AWS), Claude's 30-day cleanup, that AWS credentials are never shared (grant access per container, e.g. `aws login --remote` inside it), and "Recovering after a VM loss": recreate the machine, `make`, reopen the devcontainer)
 
 **Interfaces:**
 - Consumes: `CLAUDE_JSON_APPROACH` from Task 1.
 - Produces, for the volume `home-python-next`:
   - **Five `mounts` entries,** strings of the form `type=bind,source=${localEnv:HOME}/devcontainer-homes/home-python-next/claude,target=/home/dev/.claude`. The `known_hosts` mount is a file.
-  - **`"containerEnv": {"HISTFILE": "/home/dev/.history/zsh_history", "AWS_CONFIG_FILE": "/home/dev/.aws-local/config"}`,** plus the variable from Task 1 if `CLAUDE_JSON_APPROACH` is `env`. `AWS_CONFIG_FILE` keeps any AWS config written when access is granted out of the dotfiles clone (spec, AWS section). It isn't mounted: it stays in the volume, holds no credentials, and the login tokens still live in the container's dotfiles clone, so a rebuild still removes AWS access.
+  - **`"containerEnv": {"HISTFILE": "/home/dev/.history/zsh_history"}`,** plus the variable from Task 1 if `CLAUDE_JSON_APPROACH` is `env`.
   - **An `initializeCommand` string** that creates `claude`, `clauth`, `gh` and `history` under `$HOME/devcontainer-homes/home-python-next` and touches `known_hosts` there. With `file-mount` it also touches `claude.json` and adds a sixth mount: file `claude.json` -> `/home/dev/.claude.json`. Write the paths out explicitly, with no brace expansion, because macOS `/bin/sh` runs it.
   - Every Mac path contains the literal `devcontainer-homes/home-python-next/`, which Task 4 rewrites.
 
 - [ ] **Step 1: Write the failing test** `python-next/tests/test-template-config.sh`:
-  - **Config shape:** parse the JSONC (strip `//` comments) with `python3`. Assert the target set is exactly `{/home/dev/.claude, /home/dev/.clauth, /home/dev/.config/gh, /home/dev/.history, /home/dev/.ssh/known_hosts}`, plus `/home/dev/.claude.json` if Task 1 chose `file-mount`. Assert every bind source starts with `${localEnv:HOME}/devcontainer-homes/home-python-next/`, `containerEnv.HISTFILE == "/home/dev/.history/zsh_history"`, `containerEnv.AWS_CONFIG_FILE == "/home/dev/.aws-local/config"`, no mount targets anything under `/home/dev/.aws`, and no `CLAUDE_CONFIG_DIR` anywhere.
+  - **Config shape:** parse the JSONC (strip `//` comments) with `python3`. Assert the target set is exactly `{/home/dev/.claude, /home/dev/.clauth, /home/dev/.config/gh, /home/dev/.history, /home/dev/.ssh/known_hosts}`, plus `/home/dev/.claude.json` if Task 1 chose `file-mount`. Assert every bind source starts with `${localEnv:HOME}/devcontainer-homes/home-python-next/`, `containerEnv.HISTFILE == "/home/dev/.history/zsh_history"`, no mount source or target involves AWS (`.aws`), and no `CLAUDE_CONFIG_DIR` anywhere.
   - **First start:** run the `initializeCommand` with `HOME=$tmp`, then assert the folders and file exist.
   - **Mounts work:** run `podman run --rm --userns=keep-id` with the equivalent `-v` options (sources under `$tmp`) and `-e HISTFILE=...`. As `dev`, write a file into each mounted folder and append to `known_hosts`. Assert they appear on the Mac side, owned by the Mac user.
 - [ ] **Step 2: Run it to verify it fails.** Run `bash python-next/tests/test-template-config.sh`. Expected: FAIL on the mount target set.
