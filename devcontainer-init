@@ -235,6 +235,7 @@ if [[ "$MODE" == "image" ]]; then
     -e 's/"name":.*/"name": "'"$PROJECT_NAME"'",/' \
     -e 's/"--hostname=[^"]*"/"--hostname='"$HOSTNAME_SAFE"'", "--name='"$HOSTNAME_SAFE"'"/' \
     -e 's/"source": "home-[^"]*"/"source": "'"$HOME_VOLUME"'"/' \
+    -e 's|devcontainer-homes/home-python-next/|devcontainer-homes/'"$HOME_VOLUME"'/|g' \
     "$src_json")"
   # Insert image line after name
   PROPOSED_JSON="$(echo "$PROPOSED_JSON" \
@@ -252,6 +253,7 @@ if [[ "$MODE" == "copy" ]]; then
       -e 's/"name":.*/"name": "'"$PROJECT_NAME"'",/' \
       -e 's/"--hostname=[^"]*"/"--hostname='"$HOSTNAME_SAFE"'", "--name='"$HOSTNAME_SAFE"'"/' \
       -e 's/"source": "home-[^"]*"/"source": "'"$HOME_VOLUME"'"/' \
+      -e 's|devcontainer-homes/home-python-next/|devcontainer-homes/'"$HOME_VOLUME"'/|g' \
       -e 's|"context": "\.\."|"context": "."|' \
       -e 's|"dockerfile": "\.\./|"dockerfile": "|' \
       "$_src_json" | insert_workspace_fields '"name":' "$WORKSPACE_SRC" "$PROJECT_NAME")"
