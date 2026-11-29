@@ -47,7 +47,22 @@ to `/home/dev/.claude`: clauth's global store is fixed at `~/.claude` (and `~/.c
 - Limitation: `ssh-keygen -R <host>` cannot rewrite the mounted file (`mkstemp: Permission
   denied`; it rewrites by rename). It fails safely, file unchanged. Remove hosts on the Mac side.
 
+## 5. Symlink `/home/dev/.claude.json` -> a file in the mounted folder (owner's suggestion, 2026-11-29)
+
+Throwaway container, no network, the `~/.claude` folder mounted from the Mac, symlink
+`/home/dev/.claude.json -> /home/dev/.claude/claude.json`:
+
+- **Claude Code alone: works.** After `claude mcp add` and `claude mcp remove` the symlink was
+  intact (same inode) and the file inside the mount was updated (3 -> 893 bytes). Claude
+  resolves the link and does its write-and-rename next to the target.
+- **Under clauth: fails.** `clauth start <profile> -- mcp add ...` (profile built from *fake*
+  credentials) replaced the symlink with a regular 893-byte file at `/home/dev/.claude.json`,
+  and the file inside the mount stayed at its original 3 bytes. clauth renames its temp file
+  over the link itself. The owner launches Claude through clauth, so a symlink would silently
+  stop saving `.claude.json` to the Mac.
+
 ## Decision
 
-Neither (a) a clauth setting nor (b) a single-file mount can put `/home/dev/.claude.json` on
-the Mac. Plan stopped after Task 1 for the owner's decision on `.claude.json`.
+Not possible by (a) a clauth setting, (b) a single-file mount, or (c) a symlink. Plan stopped
+after Task 1 for the owner's decision on `.claude.json` (periodic copy into the mounted folder,
+restored when the home folder has none; or do not keep it).
