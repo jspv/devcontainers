@@ -15,7 +15,7 @@
 - Mac paths: `$HOME/devcontainer-homes/<home-volume>/...` (written `${localEnv:HOME}/...` in `devcontainer.json`). Container paths: `/home/dev/...`. Never touch the Mac's own `$HOME/.claude`.
 - The five mounts, exactly: `claude/` -> `/home/dev/.claude`, `clauth/` -> `/home/dev/.clauth`, `gh/` -> `/home/dev/.config/gh`, `history/` -> `/home/dev/.history`, `known_hosts` (file) -> `/home/dev/.ssh/known_hosts`.
 - `containerEnv`, not `remoteEnv`: `HISTFILE=/home/dev/.history/zsh_history`. **Never set `CLAUDE_CONFIG_DIR`** (clauth owns it).
-- `/home/dev/.claude.json` is handled only as Task 1 decides. Never as a symlink.
+- `/home/dev/.claude.json` is NOT kept, mounted, copied or linked for now (owner, 2026-11-29: deferred until clauth honors `CLAUDE_CONFIG_DIR`). Nothing in this plan touches it.
 - Nothing bulky or high-churn goes through a bind mount. Caches and installed tools stay in the volume.
 - Claude Code's 30-day transcript cleanup stays at its default.
 - AWS credentials are never made available to, or shared between, containers: no AWS state is mounted, copied or backed up.
@@ -34,7 +34,7 @@
 
 ---
 
-### Task 1: Verification spikes (decide `.claude.json`; prove locks, the single-file mount and env)
+### Task 1: Verification spikes (DONE: decided `.claude.json` is deferred; proved locks, the single-file mount and env)
 
 Nothing here changes a project. Use only throwaway containers named `spike-*` and the Mac folder `$HOME/devcontainer-homes/_spike/`, and remove both at the end. Never run a real Claude session or `clauth list`/`daemon`/`switch` against copied credentials: they can rotate the live OAuth tokens.
 
@@ -109,15 +109,15 @@ git commit -m "python-next: warn about project data outside host mounts"
 - Modify: `python-next/README.md` (new section "Where your data lives": the five mounts, the Mac folder, what's not kept (tools, caches, scratchpads, AWS), Claude's 30-day cleanup, that AWS credentials are never shared (grant access per container, e.g. `aws login --remote` inside it), and "Recovering after a VM loss": recreate the machine, `make`, reopen the devcontainer)
 
 **Interfaces:**
-- Consumes: `CLAUDE_JSON_APPROACH` from Task 1.
+- Consumes: nothing (`.claude.json` is deferred, see Global Constraints).
 - Produces, for the volume `home-python-next`:
   - **Five `mounts` entries,** strings of the form `type=bind,source=${localEnv:HOME}/devcontainer-homes/home-python-next/claude,target=/home/dev/.claude`. The `known_hosts` mount is a file.
-  - **`"containerEnv": {"HISTFILE": "/home/dev/.history/zsh_history"}`,** plus the variable from Task 1 if `CLAUDE_JSON_APPROACH` is `env`.
-  - **An `initializeCommand` string** that creates `claude`, `clauth`, `gh` and `history` under `$HOME/devcontainer-homes/home-python-next` and touches `known_hosts` there. With `file-mount` it also touches `claude.json` and adds a sixth mount: file `claude.json` -> `/home/dev/.claude.json`. Write the paths out explicitly, with no brace expansion, because macOS `/bin/sh` runs it.
+  - **`"containerEnv": {"HISTFILE": "/home/dev/.history/zsh_history"}`.** No `CLAUDE_CONFIG_DIR` and nothing for `/home/dev/.claude.json` (deferred).
+  - **An `initializeCommand` string** that creates `claude`, `clauth`, `gh` and `history` under `$HOME/devcontainer-homes/home-python-next` and touches `known_hosts` there. Write the paths out explicitly, with no brace expansion, because macOS `/bin/sh` runs it.
   - Every Mac path contains the literal `devcontainer-homes/home-python-next/`, which Task 4 rewrites.
 
 - [ ] **Step 1: Write the failing test** `python-next/tests/test-template-config.sh`:
-  - **Config shape:** parse the JSONC (strip `//` comments) with `python3`. Assert the target set is exactly `{/home/dev/.claude, /home/dev/.clauth, /home/dev/.config/gh, /home/dev/.history, /home/dev/.ssh/known_hosts}`, plus `/home/dev/.claude.json` if Task 1 chose `file-mount`. Assert every bind source starts with `${localEnv:HOME}/devcontainer-homes/home-python-next/`, `containerEnv.HISTFILE == "/home/dev/.history/zsh_history"`, no mount source or target involves AWS (`.aws`), and no `CLAUDE_CONFIG_DIR` anywhere.
+  - **Config shape:** parse the JSONC (strip `//` comments) with `python3`. Assert the target set is exactly `{/home/dev/.claude, /home/dev/.clauth, /home/dev/.config/gh, /home/dev/.history, /home/dev/.ssh/known_hosts}`. Assert every bind source starts with `${localEnv:HOME}/devcontainer-homes/home-python-next/`, `containerEnv.HISTFILE == "/home/dev/.history/zsh_history"`, no mount source or target involves AWS (`.aws`), and no `CLAUDE_CONFIG_DIR` anywhere.
   - **First start:** run the `initializeCommand` with `HOME=$tmp`, then assert the folders and file exist.
   - **Mounts work:** run `podman run --rm --userns=keep-id` with the equivalent `-v` options (sources under `$tmp`) and `-e HISTFILE=...`. As `dev`, write a file into each mounted folder and append to `known_hosts`. Assert they appear on the Mac side, owned by the Mac user.
 - [ ] **Step 2: Run it to verify it fails.** Run `bash python-next/tests/test-template-config.sh`. Expected: FAIL on the mount target set.
@@ -172,25 +172,23 @@ The owner must stop the glidepath devcontainer (no agents running) before Step 2
 
 **Files:**
 - Modify: `/Users/jspv/src/glidepath/.devcontainer/devcontainer.json`
-- Create (Mac data, not in git): `$HOME/devcontainer-homes/python-next-home/{claude,clauth,gh,history}/` and `known_hosts` (plus `claude.json` with `file-mount`)
+- Create (Mac data, not in git): `$HOME/devcontainer-homes/python-next-home/{claude,clauth,gh,history}/` and `known_hosts`
 
 **Interfaces:**
-- Consumes: the mount, `containerEnv` and `initializeCommand` shape from Task 3, with the volume `python-next-home`. `CLAUDE_JSON_APPROACH` from Task 1.
+- Consumes: the mount, `containerEnv` and `initializeCommand` shape from Task 3, with the volume `python-next-home`.
 
 - [ ] **Step 1: Confirm with the owner that glidepath is stopped.** Check `podman ps --filter label=devcontainer.local_folder=/Users/jspv/src/glidepath`. Expected: no rows.
-- [ ] **Step 2: Copy the data out.** Start a throwaway container, `--rm --user 0:0 -v python-next-home:/v:ro`, that runs `tar -C /v -cf - .claude .clauth .config/gh .ssh/known_hosts .zsh_history .claude.json`. Stream it to the Mac and unpack into a staging folder there. Then move each item into place under `$HOME/devcontainer-homes/python-next-home/`:
+- [ ] **Step 2: Copy the data out.** Start a throwaway container, `--rm --user 0:0 -v python-next-home:/v:ro`, that runs `tar -C /v -cf - .claude .clauth .config/gh .ssh/known_hosts .zsh_history`. Stream it to the Mac and unpack into a staging folder there. Then move each item into place under `$HOME/devcontainer-homes/python-next-home/`:
   - `.claude` -> `claude/`
   - `.clauth` -> `clauth/`
   - `.config/gh` -> `gh/`
   - `.zsh_history` -> `history/zsh_history`
   - `.ssh/known_hosts` -> `known_hosts`
-  - `.claude.json` -> `claude/.claude.json` with `env`, or -> `claude.json` with `file-mount`
 
   Nothing goes through a bind mount from inside the VM.
 - [ ] **Step 3: Verify the copy.** Expected: these all match the volume.
   - The count of `.jsonl` files under `claude/projects`.
   - The total byte count of `claude/`.
-  - The size of `.claude.json`.
   - The line count of `zsh_history`.
 - [ ] **Step 4: Edit glidepath's `devcontainer.json`.** Add the mounts, `containerEnv` and `initializeCommand` from Task 3 with `python-next-home` in place of `home-python-next`. Keep its existing mounts (`/etc/localtime`, `tax-reference-data`, `us-tax-reference-data`, the `python-next-home` volume).
 - [ ] **Step 5: Commit in glidepath.**
@@ -210,7 +208,6 @@ git commit -m "V_6.5: devcontainer: keep Claude, clauth, gh, ssh and history on 
   - **History:** `podman exec -it <c> zsh -i -c 'fc -l -1'` shows old history, and `printenv HISTFILE` is the mount path.
   - **Guard:** `workspaces-guard` prints nothing.
   - **Ownership:** `ls -ln` on each mount shows uid 501, and `dev` can write a file there.
-  - **`.claude.json`:** it updates on the Mac after a session, so its modification time changes.
 - [ ] **Step 8: Rollback if Step 7 fails.** `git revert` the Step 5 commit and have the owner rebuild. The data is still in the volume, untouched. Report what failed.
 
 ### Task 7: Time Machine exclusion
@@ -223,7 +220,7 @@ git commit -m "V_6.5: devcontainer: keep Claude, clauth, gh, ssh and history on 
 
 - [ ] **Step 1: Remove the backup script.** Delete the uncommitted `/Users/jspv/src/dotfiles/bin/podman-backup`. `git -C /Users/jspv/src/dotfiles status --short` must show nothing for it afterwards.
 - [ ] **Step 2: Ask before deleting the old copies.** Ask the owner whether to delete `$HOME/Backups/podman` and `$HOME/podman-rescue`. Delete only on a yes.
-- [ ] **Step 3: Record the follow-up.** Add a note to the spikes file: after 2026-12-04, remove the hidden in-volume copies (`.claude`, `.clauth`, `.config/gh`, `.ssh/known_hosts`, `.zsh_history`, `.claude.json`) from `python-next-home` with a throwaway container. Commit.
+- [ ] **Step 3: Record the follow-up.** Add a note to the spikes file: after 2026-12-04, remove the hidden in-volume copies (`.claude`, `.clauth`, `.config/gh`, `.ssh/known_hosts`, `.zsh_history`) from `python-next-home` with a throwaway container. Commit.
 
 ```bash
 git add docs/superpowers/specs/2026-11-27-devcontainer-state-spikes.md

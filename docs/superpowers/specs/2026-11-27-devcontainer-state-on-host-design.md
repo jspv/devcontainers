@@ -23,7 +23,7 @@ recreate the machine, build the image, reopen the devcontainer; nothing of value
 ## Goals
 
 - After a VM loss, these survive with no extra step: Claude Code sessions, memory, settings,
-  prompt history and `.claude.json`; Claude login profiles (`/home/dev/.clauth`); GitHub CLI auth
+  prompt history; Claude login profiles (`/home/dev/.clauth`); GitHub CLI auth
   (`/home/dev/.config/gh`); `/home/dev/.ssh/known_hosts`; zsh history. Code already survives (bind mounts).
 - Works for every future project created from the `python-next` template, including several
   devcontainers at once, and projects that share a home volume (an existing, deliberate
@@ -35,6 +35,11 @@ recreate the machine, build the image, reopen the devcontainer; nothing of value
 
 - Keeping installed tools (Claude Code, Codex, npm globals, uv tools, cargo bins): `postCreate`
   reinstalls them. Keeping caches (numba, uv, npm, venvs, `.cache`): they rebuild.
+- The global `/home/dev/.claude.json` (folder trust, MCP servers, per-project settings,
+  onboarding state): **deferred** (owner, 2026-11-29). clauth ignores a user-set
+  `CLAUDE_CONFIG_DIR` and replaces the file by rename, so no mount, symlink or setting can place
+  it on the Mac (see the spike findings); a bug report is being filed with clauth. It stays in
+  the VM volume. After a VM loss, redo trust prompts and MCP setup. Revisit when clauth is fixed.
 - Session scratchpads (`/tmp/claude-<uid>`): they stay in the container and are lost on a
   rebuild, as today. They hold gigabytes of bulk.
 - AWS credentials and login caches: by design not kept or shared (see AWS below).
@@ -86,8 +91,6 @@ The rest of `/home/dev` stays the existing named volume.
 - `containerEnv` (not `remoteEnv`, so `podman exec` shells from `devcontainer-connect` get it
   too): `HISTFILE=/home/dev/.history/zsh_history` (prezto's history module honours a preset
   `HISTFILE`). **Do not set `CLAUDE_CONFIG_DIR`:** clauth owns it (see below).
-- The global `/home/dev/.claude.json` (a file in the home root) must also reach the Mac. How depends on
-  Verification 1.
 - `initializeCommand` (runs on the Mac before the container is created): create the folders and
   touch `known_hosts`, so a missing source never blocks startup.
 
@@ -101,7 +104,7 @@ The only real file in a runtime is `.claude.json`, which clauth keeps in sync wi
 `/home/dev/.claude.json` (lock: `/home/dev/.clauth/.claude-json-sync.lock`). Runtimes are removed when the
 session ends. So: transcripts land in `/home/dev/.claude/projects` through the symlinks (the
 `/home/dev/.claude` mount covers them); `/home/dev/.clauth` (4.3 MB) holds credentials and per-session runtimes;
-the global `/home/dev/.claude.json` is the one item a directory mount does not cover.
+the global `/home/dev/.claude.json` is the one item a directory mount does not cover (deferred, see Non-goals).
 
 Sizes (glidepath, 2026-11-21): `/home/dev/.claude` 3.0 GB, of which `projects` (transcripts) is 3.0 GB;
 everything else is under 40 MB. Mounting all of `/home/dev/.claude` is therefore not bulk.
@@ -137,8 +140,8 @@ container's own layer. Two cheap guards:
 1. Stop the glidepath container (no agents running).
 2. Copy the five items from the volume into `/Users/jspv/devcontainer-homes/python-next-home/` with a
    throwaway container (read-only volume mount, stream to the Mac; do not write through the
-   shared folder from inside the VM). Include `/home/dev/.claude.json` into `claude/.claude.json`.
-3. Verify counts against the volume (e.g. session `.jsonl` count, `.claude.json` size).
+   shared folder from inside the VM).
+3. Verify counts against the volume (e.g. session `.jsonl` count, total bytes of `claude/`).
 4. Edit glidepath's `devcontainer.json` (mounts, `containerEnv`, `initializeCommand`), rebuild
    the container, and check: `claude --resume` lists old sessions, `clauth` profiles work,
    `gh auth status` works, history is there, the `/workspaces` guard is quiet.
@@ -156,12 +159,8 @@ with the owner's OK, `/Users/jspv/Backups/podman` and `/Users/jspv/podman-rescue
 
 ## Verification before building (spikes, in a throwaway container)
 
-1. **Getting the container's global `/home/dev/.claude.json` onto the Mac, under clauth.** Find how clauth (and Claude Code
-   outside clauth) writes it: in place or by rename. Options, in order of preference: (a) clauth
-   has a setting, or honours an environment variable, for where the global file lives, so it can
-   point into the `claude/` mount; (b) if every writer rewrites it in place, a single-file mount
-   works; (c) otherwise stop and bring the alternatives back to the owner. Never a symlink: a
-   rename replaces it.
+1. **Done 2026-11-27/29 (see the spikes file):** `/home/dev/.claude.json` cannot be placed on the Mac
+   (rename-written; clauth ignores `CLAUDE_CONFIG_DIR`; a symlink is replaced by clauth). Deferred.
 2. **Sessions and clauth through virtio-fs.** With `/home/dev/.claude` and `/home/dev/.clauth` both bind-mounted:
    `clauth start` two sessions at once, write, resume one, `clauth switch` and `clauth daemon`;
    check that clauth's lock files (`.lock`, `.claude-json-sync.lock`, `rotation-locks/`,

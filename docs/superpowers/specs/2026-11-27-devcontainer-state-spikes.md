@@ -4,7 +4,7 @@ Plan: `docs/superpowers/plans/2026-11-27-devcontainer-state-on-host.md`, Task 1.
 containers only (`spike-*`, `spike-info`), removed afterwards. No real Claude session and no
 token-refreshing clauth command was run.
 
-CLAUDE_JSON_APPROACH: stop
+CLAUDE_JSON_APPROACH: deferred
 
 ## 1. How `/home/dev/.claude.json` is written
 
@@ -63,6 +63,6 @@ Throwaway container, no network, the `~/.claude` folder mounted from the Mac, sy
 
 ## Decision
 
-Not possible by (a) a clauth setting, (b) a single-file mount, or (c) a symlink. Plan stopped
-after Task 1 for the owner's decision on `.claude.json` (periodic copy into the mounted folder,
-restored when the home folder has none; or do not keep it).
+Not possible by (a) a clauth setting, (b) a single-file mount, or (c) a symlink. Owner decision
+(2026-11-29): `.claude.json` is left out of this work and revisited when clauth honors
+`CLAUDE_CONFIG_DIR`; a bug report is being filed with clauth. The plan continues without it.
