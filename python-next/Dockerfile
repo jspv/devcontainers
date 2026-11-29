@@ -145,8 +145,15 @@ COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY postCreate.sh /usr/local/bin/postCreate.sh
 COPY install-tools.sh /usr/local/bin/install-tools.sh
 COPY update-tools.sh /usr/local/bin/update-tools
+COPY workspaces-guard.sh /usr/local/bin/workspaces-guard
+COPY add-workspaces-rule.sh /usr/local/bin/add-workspaces-rule.sh
 RUN chmod +rx /usr/local/bin/setup-dotfiles.sh /usr/local/bin/entrypoint.sh \
-    /usr/local/bin/postCreate.sh /usr/local/bin/install-tools.sh /usr/local/bin/update-tools
+    /usr/local/bin/postCreate.sh /usr/local/bin/install-tools.sh /usr/local/bin/update-tools \
+    /usr/local/bin/workspaces-guard /usr/local/bin/add-workspaces-rule.sh
+
+# Warn, in interactive shells only, about anything under /workspaces that is not a host
+# mount (it would be lost on a rebuild). Agents' non-interactive commands never see it.
+RUN printf '\n# Warn about project data outside host mounts\n[[ -o interactive ]] && /usr/local/bin/workspaces-guard\n' >> /etc/zshrc
 
 # Pre-install gitstatusd so it's baked into the image and doesn't conflict
 # when multiple containers share the same home volume
