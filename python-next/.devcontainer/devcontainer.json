@@ -12,8 +12,22 @@
       "type": "volume",
       "source": "home-python-next",
       "target": "/home/dev"
-    }
+    },
+    // What must survive a lost VM lives on the host, in one folder per home volume, where
+    // Time Machine backs it up as ordinary files. Everything else in /home/dev (tools, caches)
+    // stays in the volume above and is rebuilt. initializeCommand creates these folders.
+    "type=bind,source=${localEnv:HOME}/devcontainer-homes/home-python-next/claude,target=/home/dev/.claude",
+    "type=bind,source=${localEnv:HOME}/devcontainer-homes/home-python-next/clauth,target=/home/dev/.clauth",
+    "type=bind,source=${localEnv:HOME}/devcontainer-homes/home-python-next/gh,target=/home/dev/.config/gh",
+    "type=bind,source=${localEnv:HOME}/devcontainer-homes/home-python-next/history,target=/home/dev/.history",
+    "type=bind,source=${localEnv:HOME}/devcontainer-homes/home-python-next/known_hosts,target=/home/dev/.ssh/known_hosts"
   ],
+  // zsh history goes into the history mount (set here so podman exec shells get it too).
+  "containerEnv": {
+    "HISTFILE": "/home/dev/.history/zsh_history"
+  },
+  // Runs on the host before the container starts: a missing host folder would stop the mounts.
+  "initializeCommand": "mkdir -p \"$HOME/devcontainer-homes/home-python-next/claude\" \"$HOME/devcontainer-homes/home-python-next/clauth\" \"$HOME/devcontainer-homes/home-python-next/gh\" \"$HOME/devcontainer-homes/home-python-next/history\" && touch \"$HOME/devcontainer-homes/home-python-next/known_hosts\"",
   // Chrome DevTools Protocol port — used by Playwright for browser debugging
   "forwardPorts": [9222],
   "postCreateCommand": "/usr/local/bin/postCreate.sh",

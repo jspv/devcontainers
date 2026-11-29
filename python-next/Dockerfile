@@ -130,6 +130,13 @@ RUN useradd -m -s /bin/zsh -u 501 dev \
     && echo 'dev ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/dev \
     && chmod 0440 /etc/sudoers.d/dev
 
+# Parents of the nested host mounts (/home/dev/.config/gh and /home/dev/.ssh/known_hosts, see
+# .devcontainer/devcontainer.json). Created here, dev-owned, so the runtime does not create
+# them root-owned (a new home volume copies them up from the image).
+RUN mkdir -p /home/dev/.config /home/dev/.ssh \
+    && chmod 700 /home/dev/.ssh \
+    && chown dev:dev /home/dev/.config /home/dev/.ssh
+
 # Create dotfiles directory (cloned at runtime by setup-dotfiles.sh)
 RUN mkdir -p /opt/dotfiles && chown dev:dev /opt/dotfiles
 

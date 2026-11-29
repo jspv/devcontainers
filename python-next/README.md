@@ -150,6 +150,48 @@ podman build -t python-next:latest .
 
 Your `python-next-home` volume is preserved across rebuilds, so Claude/Codex/Playwright don't need reinstalling.
 
+## Where your data lives
+
+The Podman VM disk is disposable: if the VM is lost or corrupted you rebuild it and lose nothing that
+matters. To make that true, what can't be rebuilt lives in plain folders on the Mac (backed up file by
+file by Time Machine), not in the VM. The devcontainer config in `.devcontainer/devcontainer.json`
+mounts them, with one folder per home volume (projects that share a home volume share these folders):
+
+| On the Mac (`~/devcontainer-homes/<home-volume>/`) | In the container |
+|---|---|
+| `claude/` | `/home/dev/.claude` (Claude Code sessions, memory, settings, history) |
+| `clauth/` | `/home/dev/.clauth` (clauth logins and profiles) |
+| `gh/` | `/home/dev/.config/gh` (GitHub CLI login) |
+| `history/` | `/home/dev/.history` (zsh history, via `HISTFILE`) |
+| `known_hosts` (a file) | `/home/dev/.ssh/known_hosts` |
+
+`initializeCommand` creates these folders before the container starts, so a first start just works.
+Your project code is already on the Mac through the workspace bind mount.
+
+**Not kept, on purpose:** installed tools (Claude Code, Codex, npm globals, uv tools: `postCreate`
+reinstalls them), caches and virtual environments (they rebuild), session scratchpads
+(`/tmp/claude-<uid>`), and the global `/home/dev/.claude.json` (folder trust, MCP servers; clauth does not
+yet support relocating it, so after a VM loss you redo trust prompts and MCP setup).
+**AWS credentials are never shared between containers:** grant access in the one container that needs
+it (for example `aws login --remote`), and nothing AWS-related is mounted or backed up.
+Claude Code still deletes session transcripts older than 30 days (its default); Time Machine keeps older copies.
+
+A warning appears in new interactive shells if anything under `/workspaces` is not a host mount, because
+such files exist only in the container and are lost on a rebuild.
+
+### Recovering after a VM loss
+
+```bash
+podman machine rm -f podman-machine-default      # only if the VM is lost or corrupted
+podman machine init --cpus 12 --memory 49152 --disk-size 100    # use your usual sizes
+podman machine start
+cd ~/src/devcontainers/python-next && make        # rebuild the image
+# In VSCode: "Dev Containers: Reopen in Container" (or Rebuild Container)
+```
+
+Your Claude sessions, logins, history and known hosts are still in `~/devcontainer-homes/`, and the container
+picks them up again. Re-run `aws login --remote` in any container that needs AWS.
+
 ## OAuth2 Browser Forwarding
 
 Tools like Claude Code that require browser-based OAuth flows use [oauth2-forwarder](https://github.com/sam-mfb/oauth2-forwarder) to proxy the browser open from inside the container to your host browser.
