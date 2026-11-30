@@ -173,6 +173,9 @@ each one a symlink into the state folder (`~/.claude -> ~/.devcontainer-state/ho
 .clauth/            clauth logins and profiles
 .config/            gh login, app config and API keys
 .ssh/known_hosts
+.gitconfig          git identity and settings
+.claude.json        Claude Code's global state: folder trust, MCP servers, onboarding
+saved/              your own files to keep (~/saved/...)
 .?*.local           the dotfiles' per-machine overrides (~/.zshrc.local, ...), files or folders
 ```
 
@@ -183,16 +186,18 @@ Nothing else changes: not the mount, not `devcontainer-init`.
 
 `devcontainer-persist restore` runs when the container is created (before the dotfiles and tool
 installs); `devcontainer-persist adopt` runs at every start and in every new interactive shell. `adopt`
-re-links a file that a tool saved over its link (the newer edit wins; the older copy goes to `.replaced/`)
-and picks up new matches such as a new `~/.foo.local`. A folder is never overwritten: if home has a
+re-links a file that a tool saved over its link (the newer edit wins; the older copy goes to `.replaced/`,
+which keeps the newest 5 copies of each item) and picks up new files and new matches such as a new
+`~/.foo.local`. A listed file is not created empty (an empty `~/.claude.json` reads as corrupt): it is
+kept once it exists. `~/.claude.json` is saved by rename all the time, so the Mac copy is as new as the
+last new shell or container start. A folder is never overwritten: if home has a
 different non-empty folder where a kept one belongs, it is renamed `~/<name>.conflict-<time>` with a
 warning. `initializeCommand` creates the state folder before the container starts.
 Your project code is already on the Mac through the workspace bind mount.
 
 **Not kept, on purpose:** installed tools (Claude Code, Codex, npm globals, uv tools: `postCreate`
 reinstalls them), caches and virtual environments (they rebuild), session scratchpads
-(`/tmp/claude-<uid>`), and the global `/home/dev/.claude.json` (folder trust, MCP servers; clauth does not
-yet support relocating it, so after a VM loss you redo trust prompts and MCP setup).
+(`/tmp/claude-<uid>`), and loose files in home (put files you want kept in `~/saved/`).
 **AWS credentials are never shared between containers:** grant access in the one container that needs
 it (for example `aws login --remote`), and nothing AWS-related is listed, mounted or backed up.
 Claude Code still deletes session transcripts older than 30 days (its default); Time Machine keeps older copies.

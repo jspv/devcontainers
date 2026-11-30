@@ -38,11 +38,11 @@ recreate the machine, build the image, reopen the devcontainer; nothing of value
 
 - Keeping installed tools (Claude Code, Codex, npm globals, uv tools, cargo bins): `postCreate`
   reinstalls them. Keeping caches (numba, uv, npm, venvs, `.cache`): they rebuild.
-- The global `/home/dev/.claude.json` (folder trust, MCP servers, per-project settings,
-  onboarding state): **deferred** (owner, 2026-11-29). clauth ignores a user-set
-  `CLAUDE_CONFIG_DIR` and replaces the file by rename, so no mount, symlink or setting can place
-  it on the Mac (see the spike findings); a bug report is being filed with clauth. It stays in
-  the VM volume. After a VM loss, redo trust prompts and MCP setup. Revisit when clauth is fixed.
+- Keeping the global `/home/dev/.claude.json` live on the Mac. clauth ignores a user-set
+  `CLAUDE_CONFIG_DIR` and replaces the file by rename (see the spike findings). It was deferred
+  (owner, 2026-11-29), then listed as a kept file "for now" (owner, 2026-11-30): `adopt` re-links
+  it after each rename, so the Mac copy is as new as the last new shell or container start.
+  Revisit when clauth is fixed.
 - Session scratchpads (`/tmp/claude-<uid>`): they stay in the container and are lost on a
   rebuild, as today. They hold gigabytes of bulk.
 - AWS credentials and login caches: by design not kept or shared (see AWS below).
@@ -96,6 +96,9 @@ file or folder", anything else is a file. The image ships `/etc/devcontainer-per
 .clauth/
 .config/            # whole directory: gh login, app config and API keys (owner, 2026-11-30)
 .ssh/known_hosts
+.gitconfig          # git identity (owner, 2026-11-30)
+.claude.json        # for now, see Non-goals (owner, 2026-11-30)
+saved/              # loose files to keep, e.g. notes (owner, 2026-11-30)
 .?*.local           # dotfiles' per-machine overrides, files or folders (owner, 2026-11-30)
 ```
 
@@ -110,17 +113,18 @@ symlink to `/home/dev/.devcontainer-state/home/<path>`, in the style of the dotf
 Idempotent, and silent when nothing changes; one stderr line per action.
 
 - `restore`, run by `postCreate.sh` (and `entrypoint.sh` on first run) **before** the dotfiles
-  bootstrap and tool installs: for every item, make the link. A listed folder or file with no saved
-  copy is created empty in the store first, so tools write to the Mac from the start. If home already
+  bootstrap and tool installs: for every item, make the link. A listed folder with no saved
+  copy is created empty in the store first, so tools write to the Mac from the start. A listed file
+  is not created (an empty `.claude.json` reads as corrupt); it is kept once it exists. If home already
   has a real item: an empty folder is removed; a file is moved to `.replaced/` (the saved copy wins);
   a non-empty folder is renamed to `<path>.conflict-<timestamp>` **in the volume** (a cheap rename,
   no copy through the shared folder) with a warning.
 - `adopt`, run by `postStartCommand` (every start) and at each new interactive zsh (next to the
   `/workspaces` guard): re-link anything that is a real item again. A file is a newer edit (a tool
   saved by rename and replaced the link: `sed -i`, `ssh-keygen -R`, editors, Claude's edits), so it
-  wins and the old store copy goes to `.replaced/`. A folder is never merged or overwritten: same as
-  in `restore`. New matches of a glob are moved into the store and linked. A glob match that is a
-  link into the store with no target (deleted on the Mac) is removed; a listed item's missing target
+  wins, quietly, and the old store copy goes to `.replaced/`, which keeps the newest 5 copies per item. A folder is never merged or overwritten: same as
+  in `restore`. New matches of a glob are moved into the store and linked. A file link (listed or
+  glob) into the store with no target (deleted on the Mac) is removed; a listed folder's missing target
   is recreated empty. Links that point anywhere else are left alone (a listed item linked elsewhere
   gets a warning).
 
@@ -157,7 +161,7 @@ The only real file in a runtime is `.claude.json`, which clauth keeps in sync wi
 `/home/dev/.claude.json` (lock: `/home/dev/.clauth/.claude-json-sync.lock`). Runtimes are removed when the
 session ends. So: transcripts land in `/home/dev/.claude/projects` through the symlinks (the
 `/home/dev/.claude` mount covers them); `/home/dev/.clauth` (4.3 MB) holds credentials and per-session runtimes;
-the global `/home/dev/.claude.json` is the one item a directory mount does not cover (deferred, see Non-goals).
+the global `/home/dev/.claude.json` is the one item a directory mount does not cover (a listed file, see Non-goals).
 
 Sizes (glidepath, 2026-11-21): `/home/dev/.claude` 3.0 GB, of which `projects` (transcripts) is 3.0 GB;
 everything else is under 40 MB. Mounting all of `/home/dev/.claude` is therefore not bulk.

@@ -44,18 +44,21 @@ owner() { python3 -I -c 'import os,sys;print(os.lstat(sys.argv[1]).st_uid)' "$1"
 podman run --rm --entrypoint test "$IMAGE" -x /usr/local/bin/devcontainer-persist ||
     fail "/usr/local/bin/devcontainer-persist is not in the image"
 
-# 1. restore on a fresh state: every listed item is linked, and created empty in the store.
+# 1. restore on a fresh state: every listed folder is linked and created empty in the store. A listed
+#    file is not created (an empty ~/.claude.json would read as corrupt); it is kept once it exists.
 case_run fresh '
 $P restore 2>/dev/null
 for d in .claude .clauth .config; do islink ~/$d $S/home/$d; [ -d $S/home/$d ] || bad "no store folder $d"; done
+{ [ -e ~/.ssh/known_hosts ] || [ -L ~/.ssh/known_hosts ] || [ -e $S/home/.ssh/known_hosts ]; } && bad "a missing listed file was created"
+echo k > ~/.ssh/known_hosts
+$P adopt 2>/dev/null
 islink ~/.ssh/known_hosts $S/home/.ssh/known_hosts
-[ -f $S/home/.ssh/known_hosts ] || bad "no store file known_hosts"
 '
 for f in home/.claude home/.clauth home/.config home/.ssh/known_hosts; do
     [ -e "$tmp/fresh/$f" ] || fail "fresh: $f did not reach the Mac"
     [ "$(owner "$tmp/fresh/$f")" = "$me" ] || fail "fresh: $f is not owned by the Mac user"
 done
-pass "restore links every listed item and creates it on the Mac, owned by the Mac user"
+pass "restore links listed folders (created empty); a listed file is kept once it exists"
 
 # 2. restore: the saved copy of a file wins; the file found in home is set aside.
 mkdir -p "$tmp/saved/home"
@@ -106,26 +109,46 @@ echo OLD > "$tmp/renamed/home/.ssh/known_hosts"
 case_run renamed '
 $P restore 2>/dev/null
 rm ~/.ssh/known_hosts && echo NEW > ~/.ssh/known_hosts
-$P adopt 2>/dev/null
+o=$($P adopt 2>&1)
+[ -z "$o" ] || bad "re-saving a renamed file is routine and must be quiet: $o"
 islink ~/.ssh/known_hosts $S/home/.ssh/known_hosts
 [ "$(cat ~/.ssh/known_hosts)" = NEW ] || bad "content is $(cat ~/.ssh/known_hosts)"
 '
 [ "$(cat "$tmp/renamed/home/.ssh/known_hosts")" = NEW ] || fail "renamed: the store does not hold the new edit"
 grep -qx OLD "$tmp"/renamed/.replaced/.ssh/known_hosts.* 2>/dev/null || fail "renamed: the old copy was not kept in .replaced/"
-pass "adopt: a file replaced by a rename-save wins, the old copy is kept in .replaced/"
+pass "adopt: a file replaced by a rename-save wins (quietly), the old copy is kept in .replaced/"
 
 # 6. adopt: dangling glob links are removed; a listed folder deleted from the store is recreated.
 case_run dangling '
 $P restore 2>/dev/null
 ln -s $S/home/.gone.local ~/.gone.local
 rm -rf $S/home/.clauth
+echo g > ~/.gitconfig; $P adopt 2>/dev/null; rm $S/home/.gitconfig
 $P adopt 2>/dev/null
+{ [ -e ~/.gitconfig ] || [ -L ~/.gitconfig ]; } && bad "dangling ~/.gitconfig link was not removed"
 { [ -e ~/.gone.local ] || [ -L ~/.gone.local ]; } && bad "dangling ~/.gone.local was not removed"
 islink ~/.clauth $S/home/.clauth
 [ -d $S/home/.clauth ] || bad "store folder .clauth was not recreated"
 true
 '
-pass "adopt removes dangling glob links and recreates deleted listed folders"
+pass "adopt removes dangling file links and recreates deleted listed folders"
+
+# 6b. .replaced/ keeps only the newest 5 copies of each item.
+mkdir -p "$tmp/prune/home/.ssh" "$tmp/prune/.replaced/.ssh"
+echo OLD > "$tmp/prune/home/.ssh/known_hosts"
+for i in 1 2 3 4 5 6 7; do echo "v$i" > "$tmp/prune/.replaced/.ssh/known_hosts.2026010${i}T000000"; done
+echo other > "$tmp/prune/.replaced/.ssh/known_hosts_other.20260101T000000"
+case_run prune '
+$P restore 2>/dev/null
+rm ~/.ssh/known_hosts && echo NEW > ~/.ssh/known_hosts
+$P adopt 2>/dev/null
+'
+n=$(ls "$tmp/prune/.replaced/.ssh" | grep -c '^known_hosts\.')
+[ "$n" -eq 5 ] || fail "prune: expected 5 copies of known_hosts in .replaced/, found $n" "$(ls "$tmp/prune/.replaced/.ssh")"
+grep -qx OLD "$tmp"/prune/.replaced/.ssh/known_hosts.2026[1-9]* || fail "prune: the newest copy was not kept"
+[ -e "$tmp/prune/.replaced/.ssh/known_hosts.20260101T000000" ] && fail "prune: the oldest copy was kept"
+[ -e "$tmp/prune/.replaced/.ssh/known_hosts_other.20260101T000000" ] || fail "prune: another item's copy was removed"
+pass ".replaced/ keeps the newest 5 copies of each item"
 
 # 7. A project list adds items; a missing list file is skipped quietly.
 case_run project '

@@ -83,10 +83,10 @@ pass "initializeCommand creates the state folder and is idempotent"
 
 # 3. The image's default list.
 list=$(podman run --rm --entrypoint cat "$IMAGE" /etc/devcontainer-persist.conf | sed 's/#.*//; s/[[:space:]]*$//' | grep -v '^$')
-for want in .claude/ .clauth/ .config/ .ssh/known_hosts '.?*.local'; do
+for want in .claude/ .clauth/ .config/ .ssh/known_hosts .gitconfig .claude.json saved/ '.?*.local'; do
     printf '%s\n' "$list" | grep -qxF -- "$want" || fail "/etc/devcontainer-persist.conf lacks $want" "$list"
 done
-pass "the image lists .claude/ .clauth/ .config/ .ssh/known_hosts .?*.local"
+pass "the image lists .claude/ .clauth/ .config/ .ssh/known_hosts .gitconfig .claude.json saved/ .?*.local"
 
 # 4. Kept data reaches the Mac through the mount, owned by the Mac user; HISTFILE is visible.
 out=$(podman run --rm --userns=keep-id --network none --entrypoint bash -e HISTFILE="$(cfg env:HISTFILE)" \
@@ -96,6 +96,7 @@ out=$(podman run --rm --userns=keep-id --network none --entrypoint bash -e HISTF
     echo ok > ~/.claude/probe
     echo ok > ~/.config/probe
     echo "github.com ssh-ed25519 APPENDED" >> ~/.ssh/known_hosts
+    /usr/local/bin/devcontainer-persist adopt 2>/dev/null
     echo ": 1:0;echo hi" >> "$HISTFILE"
     printenv HISTFILE' 2>&1)
 [ "$(printf '%s\n' "$out" | tail -1)" = "$STATE/history/zsh_history" ] || fail "HISTFILE is not visible in the container" "$out"
