@@ -9,8 +9,9 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 CONFIG=${CONFIG:-$HERE/../.devcontainer/devcontainer.json}
 POSTCREATE=$HERE/../postCreate.sh
 IMAGE=${IMAGE:-python-next:latest}
-VOLUME=${VOLUME:-home-python-next}
-STATE_SRC='${localEnv:HOME}/devcontainer-homes/'"$VOLUME"
+# One state folder per project, named after the project folder (devcontainer tooling fills it in).
+STATE_SRC='${localEnv:HOME}/devcontainer-homes/${localWorkspaceFolderBasename}'
+PROJECT=myproj
 STATE=/home/dev/.devcontainer-state
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -52,7 +53,7 @@ PY
 # 1. Config shape: one state mount, its environment and hooks.
 got=$(cfg binds)
 [ "$got" = "$STATE_SRC -> $STATE" ] || fail "expected exactly one state bind mount" "want: $STATE_SRC -> $STATE" "got:" "$got"
-pass "exactly one state mount: devcontainer-homes/$VOLUME -> $STATE"
+pass "exactly one state mount: devcontainer-homes/<project folder> -> $STATE"
 
 [ "$(cfg env:HISTFILE)" = "$STATE/history/zsh_history" ] || fail "containerEnv.HISTFILE is wrong" "$(cfg env:HISTFILE)"
 [ "$(cfg env:DEVCONTAINER_PERSIST_CONF)" = '${containerWorkspaceFolder}/.devcontainer/persist.conf' ] ||
@@ -63,7 +64,10 @@ pass "HISTFILE and DEVCONTAINER_PERSIST_CONF are set in containerEnv"
 r=$(grep -n 'devcontainer-persist restore' "$POSTCREATE" | head -1 | cut -d: -f1)
 d=$(grep -n 'setup-dotfiles' "$POSTCREATE" | head -1 | cut -d: -f1)
 [ -n "$r" ] && [ -n "$d" ] && [ "$r" -lt "$d" ] || fail "postCreate.sh must run 'devcontainer-persist restore' before setup-dotfiles"
-pass "restore runs at creation before the dotfiles; adopt runs at every start"
+last=$(grep -o 'devcontainer-persist [a-z]*' "$POSTCREATE" | tail -1)
+[ "$last" = "devcontainer-persist restore" ] ||
+    fail "postCreate.sh must end with 'devcontainer-persist restore' (saved copies beat files an installer rewrote)" "last: $last"
+pass "restore runs at creation before the dotfiles and again at the end; adopt runs at every start"
 
 [ "$(cfg aws)" = "0" ] || fail "no mount may involve AWS"
 grep -q 'CLAUDE_CONFIG_DIR' "$CONFIG" && fail "CLAUDE_CONFIG_DIR must not appear in the config (clauth owns it)"
@@ -73,8 +77,10 @@ pass "no AWS mounts and no CLAUDE_CONFIG_DIR"
 init=$(cfg initializeCommand)
 [ -n "$init" ] || fail "initializeCommand is missing"
 mkdir -p "$tmp/h"
+# the devcontainer tooling substitutes ${localWorkspaceFolderBasename} before running it
+init=$(printf '%s' "$init" | sed 's/\${localWorkspaceFolderBasename}/'"$PROJECT"'/g')
 HOME="$tmp/h" sh -c "$init" || fail "initializeCommand failed on a first start" "$init"
-base="$tmp/h/devcontainer-homes/$VOLUME"
+base="$tmp/h/devcontainer-homes/$PROJECT"
 [ -d "$base/history" ] || fail "initializeCommand did not create $base/history"
 echo keep > "$base/history/zsh_history"
 HOME="$tmp/h" sh -c "$init" || fail "initializeCommand failed when run a second time"

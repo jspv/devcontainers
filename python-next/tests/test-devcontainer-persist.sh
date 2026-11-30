@@ -150,6 +150,60 @@ grep -qx OLD "$tmp"/prune/.replaced/.ssh/known_hosts.2026[1-9]* || fail "prune: 
 [ -e "$tmp/prune/.replaced/.ssh/known_hosts_other.20260101T000000" ] || fail "prune: another item's copy was removed"
 pass ".replaced/ keeps the newest 5 copies of each item"
 
+# 6c. Copies from the last 7 days survive pruning (the newest of each day), beyond the newest 5.
+mkdir -p "$tmp/daily/home/.ssh"
+echo OLD > "$tmp/daily/home/.ssh/known_hosts"
+case_run daily '
+R=$S/.replaced/.ssh; mkdir -p $R
+for d in 1 2 3 4 5 6 7 8 9; do echo "d$d" > $R/known_hosts.$(date -d "$d days ago" +%Y%m%d)T120000; done
+for n in 1 2 3 4 5 6; do echo "t$n" > $R/known_hosts.$(date +%Y%m%d)T00000$n; done
+$P restore 2>/dev/null
+rm ~/.ssh/known_hosts && echo NEW > ~/.ssh/known_hosts
+$P adopt 2>/dev/null
+for d in 1 2 3 4 5 6 7; do ls $R/known_hosts.$(date -d "$d days ago" +%Y%m%d)T* >/dev/null 2>&1 || bad "the copy from $d days ago was removed"; done
+for d in 8 9; do ls $R/known_hosts.$(date -d "$d days ago" +%Y%m%d)T* >/dev/null 2>&1 && bad "the copy from $d days ago was kept"; done
+n=$(ls $R | grep -c "^known_hosts\.$(date +%Y%m%d)T")
+[ "$n" -eq 5 ] || bad "expected the newest 5 copies from today, found $n"
+true
+'
+pass ".replaced/ also keeps the newest copy of each of the last 7 days"
+
+# 6d. An empty saved folder does not beat a full one in home: the home folder moves in.
+mkdir -p "$tmp/emptystore/home/.config"
+case_run emptystore '
+mkdir -p ~/.config/app && echo x > ~/.config/app/f
+o=$($P adopt 2>&1)
+islink ~/.config $S/home/.config
+[ "$(cat ~/.config/app/f 2>/dev/null)" = x ] || bad "the home folder content is not in the store"
+ls -d ~/.config.conflict-* >/dev/null 2>&1 && bad "a conflict folder was made for an empty saved folder"
+case "$o" in *conflict*) bad "warned about a conflict: $o" ;; esac
+true
+'
+[ -f "$tmp/emptystore/home/.config/app/f" ] || fail "emptystore: the home folder did not reach the Mac"
+pass "an empty saved folder is replaced by the full folder from home"
+
+# 6e. Many adopt runs at once, while a tool keeps saving a kept file by rename over its link:
+#     the file is never missing, no run fails, and the last write ends up saved.
+case_run race '
+$P restore 2>/dev/null
+echo v0 > ~/.claude.json; $P adopt 2>/dev/null
+: > /tmp/errs
+( for i in $(seq 1 300); do echo "v$i" > ~/.cj.tmp; mv ~/.cj.tmp ~/.claude.json; done; touch /tmp/writer.done ) &
+for a in 1 2 3 4 5 6; do
+  ( while [ ! -e /tmp/writer.done ]; do $P adopt 2>>/tmp/errs || echo "adopt exited $?" >> /tmp/errs; done ) &
+done
+miss=0
+while [ ! -e /tmp/writer.done ]; do [ -e ~/.claude.json ] || miss=$((miss+1)); done
+wait
+$P adopt 2>>/tmp/errs || echo "final adopt exited $?" >> /tmp/errs
+[ "$miss" -eq 0 ] || bad "~/.claude.json was missing $miss times while adopt ran"
+[ -s /tmp/errs ] && bad "adopt reported errors: $(sort /tmp/errs | uniq -c | head -5)"
+islink ~/.claude.json $S/home/.claude.json
+[ "$(cat $S/home/.claude.json)" = v300 ] || bad "the last write was lost: the store holds $(cat $S/home/.claude.json)"
+true
+'
+pass "concurrent adopt runs never lose a write, never leave the file missing, never fail"
+
 # 7. A project list adds items; a missing list file is skipped quietly.
 case_run project '
 printf "# glidepath\n.claude-api/\n" > /tmp/p.conf
@@ -197,6 +251,19 @@ o=$($P restore 2>&1; $P adopt 2>&1)
 true
 '
 pass "a second restore and adopt change nothing and print nothing"
+
+# 11b. A state folder that is only an empty directory (left as a mount point in the volume, but not
+#      mounted now): silent no-op, nothing is created or linked.
+out=$(podman run --rm --userns=keep-id --network none --entrypoint bash "$IMAGE" -c '
+mkdir -p ~/.devcontainer-state
+/usr/local/bin/devcontainer-persist restore; r1=$?
+/usr/local/bin/devcontainer-persist adopt; r2=$?
+echo "rc=$r1$r2"
+[ -z "$(ls -A ~/.devcontainer-state)" ] || echo "created: $(ls -A ~/.devcontainer-state)"
+[ -L ~/.claude ] && echo "linked ~/.claude"
+true' 2>&1)
+[ "$out" = "rc=00" ] || fail "unmounted state: expected silence and exit 0" "$out"
+pass "a state folder that is not mounted is ignored, silently"
 
 # 11. No state folder (plain podman run without the mount): silent no-op.
 out=$(podman run --rm --userns=keep-id --network none --entrypoint bash "$IMAGE" -c '

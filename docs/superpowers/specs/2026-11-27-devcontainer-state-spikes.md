@@ -81,5 +81,5 @@ few days, remove them:
   `.claude-api.conflict-…`, `.codegraphcontext.conflict-…`, both `.config.conflict-…` (about 4 GB),
   and the old `/home/dev/.zsh_history`. Also `/home/dev/.claude.json.bak-20261118` and the stale
   `/home/dev/.claude.json.tmp.*`.
-- On the Mac: the files in `~/devcontainer-homes/python-next-home/.replaced/` dated 20261130T1748*.
+- On the Mac: the files in `~/devcontainer-homes/glidepath/.replaced/` dated 20261130T1748*.
 - `~/podman-rescue` (3.9 GB, an earlier rescue copy) if the owner agrees; Time Machine has it.

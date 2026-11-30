@@ -16,7 +16,11 @@ podman build -t python-next .
 
 ## Run
 
-### Interactive shell with persistant homedir (python-next-home)
+### Interactive shell with persistant homedir (home-python-next)
+
+The second `-v` is the state folder on the Mac (see [Where your data lives](#where-your-data-lives));
+create it once with `mkdir -p ~/devcontainer-homes/python-next/history`. Without it, nothing in home is
+kept on the Mac.
 
 ```bash
 podman run --rm -it \
@@ -25,7 +29,9 @@ podman run --rm -it \
   -e TERM=xterm-256color \
   -v /etc/localtime:/etc/localtime:ro \
   -v "$(pwd):/workspaces:z" \
-  -v python-next-home:/home/dev \
+  -v home-python-next:/home/dev \
+  -v "$HOME/devcontainer-homes/python-next:/home/dev/.devcontainer-state" \
+  -e HISTFILE=/home/dev/.devcontainer-state/history/zsh_history \
   python-next
 ```
 
@@ -44,7 +50,9 @@ podman run --rm -it \
   -e TERM=xterm-256color \
   -v /etc/localtime:/etc/localtime:ro \
   -v "$PROJECT_DIR:/workspaces:z" \
-  -v python-next-home:/home/dev \
+  -v home-python-next:/home/dev \
+  -v "$HOME/devcontainer-homes/python-next:/home/dev/.devcontainer-state" \
+  -e HISTFILE=/home/dev/.devcontainer-state/history/zsh_history \
   python-next
 ```
 
@@ -132,7 +140,7 @@ The copied `devcontainer.json` uses `"build": { "context": ".." }` which resolve
 
 ### Updating Claude/Codex
 
-Claude Code, Codex, and Playwright are installed into the persistent `python-next-home` volume, not baked into the image. The Rust toolchain and the `clauth` and `rtk` binaries are baked into the image under `/opt/cargo` and `/opt/rustup`; `update-tools` also refreshes Rust, `clauth` and `rtk`. Update everything anytime from inside the running container without rebuilding:
+Claude Code, Codex, and Playwright are installed into the persistent home volume (`home-python-next` by default), not baked into the image. The Rust toolchain and the `clauth` and `rtk` binaries are baked into the image under `/opt/cargo` and `/opt/rustup`; `update-tools` also refreshes Rust, `clauth` and `rtk`. Update everything anytime from inside the running container without rebuilding:
 
 ```bash
 update-tools
@@ -148,18 +156,18 @@ podman build -t python-next:latest .
 # In VSCode: Cmd+Shift+P → "Dev Containers: Rebuild Container"
 ```
 
-Your `python-next-home` volume is preserved across rebuilds, so Claude/Codex/Playwright don't need reinstalling.
+Your home volume is preserved across rebuilds, so Claude/Codex/Playwright don't need reinstalling.
 
 ## Where your data lives
 
 The Podman VM disk is disposable: if the VM is lost or corrupted you rebuild it and lose nothing that
 matters. To make that true, what can't be rebuilt lives in a plain folder on the Mac (backed up file by
 file by Time Machine), not in the VM. Each container has **one** extra mount, the state folder, with one
-folder per home volume (projects that share a home volume share it):
+folder per project, named after the project folder (`~/devcontainer-homes/glidepath` for `~/src/glidepath`):
 
 | On the Mac | In the container |
 |---|---|
-| `~/devcontainer-homes/<home-volume>/` | `/home/dev/.devcontainer-state` |
+| `~/devcontainer-homes/<project>/` | `/home/dev/.devcontainer-state` |
 | `.../home/` | the kept items, at their paths relative to home |
 | `.../history/zsh_history` | zsh history (`HISTFILE` points here) |
 | `.../.replaced/` | older copies of files that `devcontainer-persist` set aside |
@@ -184,15 +192,18 @@ A project keeps more by listing them, one per line, in its own `.devcontainer/pe
 something new for every project, add a line to `devcontainer-persist.conf` and rebuild the image.
 Nothing else changes: not the mount, not `devcontainer-init`.
 
-`devcontainer-persist restore` runs when the container is created (before the dotfiles and tool
-installs); `devcontainer-persist adopt` runs at every start and in every new interactive shell. `adopt`
-re-links a file that a tool saved over its link (the newer edit wins; the older copy goes to `.replaced/`,
-which keeps the newest 5 copies of each item) and picks up new files and new matches such as a new
-`~/.foo.local`. A listed file is not created empty (an empty `~/.claude.json` reads as corrupt): it is
+`devcontainer-persist restore` runs when the container is created, before the dotfiles and tool installs
+and again after them (the saved copies win over files an installer rewrote; those go to `.replaced/`
+with a message). `devcontainer-persist adopt` runs at every start and in every new interactive shell.
+`adopt` re-links a file that a tool saved over its link (the newer edit wins; the older copy goes to
+`.replaced/`, which keeps the newest 5 copies of each item plus the newest of each of the last 7 days)
+and picks up new files and new matches such as a new `~/.foo.local`. Runs take a lock and only swap
+paths atomically, so several at once (or a tool saving at the same moment) lose nothing. A listed file is not created empty (an empty `~/.claude.json` reads as corrupt): it is
 kept once it exists. `~/.claude.json` is saved by rename all the time, so the Mac copy is as new as the
-last new shell or container start. A folder is never overwritten: if home has a
-different non-empty folder where a kept one belongs, it is renamed `~/<name>.conflict-<time>` with a
-warning. `initializeCommand` creates the state folder before the container starts.
+last new shell or container start. A folder is never overwritten: a home folder moves into the state
+folder when the saved one is missing or empty; if both have content, the home one is renamed
+`~/<name>.conflict-<time>` with a warning. Projects that share one home volume share installed tools,
+but each keeps its own state folder. `initializeCommand` creates the state folder before the container starts.
 Your project code is already on the Mac through the workspace bind mount.
 
 **Not kept, on purpose:** installed tools (Claude Code, Codex, npm globals, uv tools: `postCreate`
@@ -244,7 +255,9 @@ podman run --rm -it \
   -e TERM=xterm-256color \
   -v /etc/localtime:/etc/localtime:ro \
   -v "$(pwd):/workspaces:z" \
-  -v python-next-home:/home/dev \
+  -v home-python-next:/home/dev \
+  -v "$HOME/devcontainer-homes/python-next:/home/dev/.devcontainer-state" \
+  -e HISTFILE=/home/dev/.devcontainer-state/history/zsh_history \
   -e OAUTH2_FORWARDER_SERVER="host.containers.internal:9999" \
   python-next
 ```

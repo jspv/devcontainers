@@ -165,7 +165,7 @@ RUN chmod +rx /usr/local/bin/setup-dotfiles.sh /usr/local/bin/entrypoint.sh \
 # - warn about anything under /workspaces that is not a host mount (lost on a rebuild);
 # - re-link kept items a tool replaced, and pick up new ones (devcontainer-persist).
 RUN printf '\n# Warn about project data outside host mounts\n[[ -o interactive ]] && /usr/local/bin/workspaces-guard\n' >> /etc/zshrc \
-    && printf '\n# Keep the listed home items on the host\n[[ -o interactive ]] && /usr/local/bin/devcontainer-persist adopt\n' >> /etc/zshrc
+    && printf '\n# Keep the listed home items on the host\n[[ -o interactive ]] && DEVCONTAINER_PERSIST_NOWAIT=1 /usr/local/bin/devcontainer-persist adopt\n' >> /etc/zshrc
 
 # Pre-install gitstatusd so it's baked into the image and doesn't conflict
 # when multiple containers share the same home volume

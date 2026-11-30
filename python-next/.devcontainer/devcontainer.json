@@ -13,11 +13,12 @@
       "source": "home-python-next",
       "target": "/home/dev"
     },
-    // What must survive a lost VM lives on the host, in one folder per home volume, where
-    // Time Machine backs it up as ordinary files. devcontainer-persist links the items named in
-    // /etc/devcontainer-persist.conf (and this project's .devcontainer/persist.conf) from here into
-    // /home/dev. Everything else in /home/dev (tools, caches) stays in the volume above.
-    "type=bind,source=${localEnv:HOME}/devcontainer-homes/home-python-next,target=/home/dev/.devcontainer-state"
+    // What must survive a lost VM lives on the host, in one folder per project (named after the
+    // project folder), where Time Machine backs it up as ordinary files. devcontainer-persist links
+    // the items named in /etc/devcontainer-persist.conf (and this project's
+    // .devcontainer/persist.conf) from here into /home/dev. Everything else in /home/dev (tools,
+    // caches) stays in the volume above.
+    "type=bind,source=${localEnv:HOME}/devcontainer-homes/${localWorkspaceFolderBasename},target=/home/dev/.devcontainer-state"
   ],
   // Set here, not in remoteEnv, so podman exec shells get them too.
   "containerEnv": {
@@ -27,7 +28,7 @@
     "DEVCONTAINER_PERSIST_CONF": "${containerWorkspaceFolder}/.devcontainer/persist.conf"
   },
   // Runs on the host before the container starts: a missing host folder would stop the mount.
-  "initializeCommand": "mkdir -p \"$HOME/devcontainer-homes/home-python-next/history\"",
+  "initializeCommand": "mkdir -p \"$HOME/devcontainer-homes/${localWorkspaceFolderBasename}/history\"",
   // Chrome DevTools Protocol port — used by Playwright for browser debugging
   "forwardPorts": [9222],
   "postCreateCommand": "/usr/local/bin/postCreate.sh",

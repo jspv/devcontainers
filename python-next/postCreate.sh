@@ -14,5 +14,6 @@ set -e
 # Tell Claude never to create project folders outside host mounts
 /usr/local/bin/add-workspaces-rule.sh
 
-# Pick up anything the steps above created that is on the lists (e.g. a new ~/.zshrc.local)
-/usr/local/bin/devcontainer-persist adopt
+# Again after the installs: the saved copies win over files an installer rewrote (those go to
+# .replaced/ with a message), and new matches (e.g. a new ~/.zshrc.local) are picked up.
+/usr/local/bin/devcontainer-persist restore

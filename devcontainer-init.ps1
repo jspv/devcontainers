@@ -116,19 +116,18 @@ function Get-SanitizedHostname([string]$Name) {
     return $result
 }
 
-# Point the template's state mount (devcontainer-homes/home-python-next) at the chosen home volume,
-# using the Windows home variable, and swap its POSIX initializeCommand for a PowerShell one that
-# creates the same host folder. What is kept is a list inside the image, so nothing here changes when
-# items are added. Keep in sync with devcontainer-init.
-function Convert-HostStatePaths([string]$Json, [string]$HomeVolume) {
-    $Json = $Json -replace 'devcontainer-homes/home-python-next(?=[/,"])', "devcontainer-homes/$HomeVolume"
+# The template's state mount is per project (devcontainer-homes/${localWorkspaceFolderBasename},
+# filled in by the devcontainer tooling). Point it at the Windows home variable, and swap the POSIX
+# initializeCommand for a PowerShell one that creates the same host folder. What is kept is a list
+# inside the image, so nothing here changes when items are added. Keep in sync with devcontainer-init.
+function Convert-HostStatePaths([string]$Json) {
     # $$ in a .NET replacement string is a literal $
     $Json = $Json -replace '\$\{localEnv:HOME\}', '$${localEnv:USERPROFILE}'
 
     $script = @'
-New-Item -ItemType Directory -Force -Path (Join-Path $env:USERPROFILE 'devcontainer-homes/@@VOLUME@@/history') | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $env:USERPROFILE 'devcontainer-homes/${localWorkspaceFolderBasename}/history') | Out-Null
 '@
-    $script = $script.Replace('@@VOLUME@@', $HomeVolume).Trim()
+    $script = $script.Trim()
     $command = 'powershell -NoProfile -Command "' + $script + '"'
     $escaped = $command.Replace('\', '\\').Replace('"', '\"')
     $pattern = '(?m)^(\s*)"initializeCommand"\s*:\s*".*?"(,?)(\r?)$'
@@ -270,8 +269,8 @@ if ($Mode -eq 'image') {
     $json = $json -replace '"--hostname=[^"]*"', "`"--hostname=$HostnameSafe`", `"--name=$HostnameSafe`""
     # Update home volume
     $json = $json -replace '"source"\s*:\s*"home-[^"]*"', "`"source`": `"$HomeVolume`""
-    # Point the host-state mounts and initializeCommand at the chosen home volume
-    $json = Convert-HostStatePaths $json $HomeVolume
+    # The per-project state mount and initializeCommand, for Windows
+    $json = Convert-HostStatePaths $json
     # Insert image reference after the name line
     $json = $json -replace '(?m)("name"\s*:.*)', "`$1`n  `"image`": `"$ConfigName`:latest`","
     # Insert workspaceMount and workspaceFolder after the image line
@@ -291,7 +290,7 @@ if ($Mode -eq 'copy') {
         $json = $json -replace '"name"\s*:.*', "`"name`": `"$ProjectName`","
         $json = $json -replace '"--hostname=[^"]*"', "`"--hostname=$HostnameSafe`", `"--name=$HostnameSafe`""
         $json = $json -replace '"source"\s*:\s*"home-[^"]*"', "`"source`": `"$HomeVolume`""
-        $json = Convert-HostStatePaths $json $HomeVolume
+        $json = Convert-HostStatePaths $json
         $json = $json -replace '"context"\s*:\s*"\.\."', '"context": "."'
         $json = $json -replace '"dockerfile"\s*:\s*"\.\.\/', '"dockerfile": "'
         $mountLine = "  `"workspaceMount`": `"source=$WorkspaceSrc,target=/workspaces/$ProjectName,type=bind`","

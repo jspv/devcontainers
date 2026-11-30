@@ -29,8 +29,8 @@ recreate the machine, build the image, reopen the devcontainer; nothing of value
   the list add, with no other change. Code already survives (bind mounts).
 - Adding a kept item is one line in a list (image-wide or per project).
 - Works for every future project created from the `python-next` template, including several
-  devcontainers at once, and projects that share a home volume (an existing, deliberate
-  feature of this repo) share their state folder too.
+  devcontainers at once. Each project has its own state folder (owner, 2026-11-30); projects that
+  share a home volume (an existing feature of this repo) share installed tools, not kept items.
 - glidepath is migrated with no loss of its current sessions or logins.
 - The VM disk can then be excluded from Time Machine.
 
@@ -78,14 +78,18 @@ for good, and **a list** says what in home lives there.
 
 ```
 Mac (source)                                       container
-/Users/jspv/devcontainer-homes/<home-volume>/  ->  /home/dev/.devcontainer-state   (the one bind mount)
+/Users/jspv/devcontainer-homes/<project>/      ->  /home/dev/.devcontainer-state   (the one bind mount)
     home/          the kept items, at their paths relative to home (home/.claude/, home/.ssh/known_hosts, ...)
     history/       zsh_history (HISTFILE points here directly)
     .replaced/     older copies set aside by the script (files only), same relative paths + a timestamp
 ```
 
-One folder per **home volume** (not per project), so projects sharing a volume share state. The rest
-of `/home/dev` stays the existing named volume.
+One folder per **project**, named after the project folder (`${localWorkspaceFolderBasename}`, filled
+in by the devcontainer tooling) (owner, 2026-11-30; it was one per home volume, but a volume name such
+as `python-next-home` reads as the image, and the owner expects one folder per devcontainer). The rest
+of `/home/dev` stays the existing named volume. Two projects sharing a volume see the same links
+(`~/.claude -> /home/dev/.devcontainer-state/home/.claude`), each resolved through its own mount; a
+kept file present in only one project's folder is unlinked in the other until it exists there.
 
 **The list.** One entry per line, a path relative to home; `#` comments and blank lines ignored.
 A trailing `/` means a folder, a glob (`*`, `?`, `[`) in the last component means "whatever matches,
@@ -113,20 +117,33 @@ symlink to `/home/dev/.devcontainer-state/home/<path>`, in the style of the dotf
 Idempotent, and silent when nothing changes; one stderr line per action.
 
 - `restore`, run by `postCreate.sh` (and `entrypoint.sh` on first run) **before** the dotfiles
-  bootstrap and tool installs: for every item, make the link. A listed folder with no saved
+  bootstrap and tool installs, and again **after** them (final review, 2026-11-30: a final `adopt`
+  let an installer's fresh file silently beat the saved one): for every item, make the link. A listed folder with no saved
   copy is created empty in the store first, so tools write to the Mac from the start. A listed file
   is not created (an empty `.claude.json` reads as corrupt); it is kept once it exists. If home already
-  has a real item: an empty folder is removed; a file is moved to `.replaced/` (the saved copy wins);
-  a non-empty folder is renamed to `<path>.conflict-<timestamp>` **in the volume** (a cheap rename,
-  no copy through the shared folder) with a warning.
+  has a real item: a file is moved to `.replaced/` (the saved copy wins); a folder follows the folder
+  rule below.
 - `adopt`, run by `postStartCommand` (every start) and at each new interactive zsh (next to the
   `/workspaces` guard): re-link anything that is a real item again. A file is a newer edit (a tool
   saved by rename and replaced the link: `sed -i`, `ssh-keygen -R`, editors, Claude's edits), so it
-  wins, quietly, and the old store copy goes to `.replaced/`, which keeps the newest 5 copies per item. A folder is never merged or overwritten: same as
-  in `restore`. New matches of a glob are moved into the store and linked. A file link (listed or
+  wins, quietly, and the old store copy goes to `.replaced/`. A folder follows the folder rule. New matches of a glob are moved into the store and linked. A file link (listed or
   glob) into the store with no target (deleted on the Mac) is removed; a listed folder's missing target
   is recreated empty. Links that point anywhere else are left alone (a listed item linked elsewhere
   gets a warning).
+
+- Folders, both modes: a home folder moves into the store when the saved one is missing or
+  **empty** (final review: an empty store folder used to win, which is how the `.config` incident
+  ended up in the volume); an empty home folder gives way to the saved one; otherwise the home folder
+  is renamed `<path>.conflict-<timestamp>` **in the volume** (a cheap rename) with a warning.
+- `.replaced/` keeps the newest 5 copies of each item plus the newest copy of each of the last 7 days
+  (`.claude.json` is re-saved in almost every shell, so 5 alone could age out the real copy in a day).
+- Concurrency (final review): runs take `flock` on `.devcontainer-state/.lock` (works across
+  containers, spike 3); the interactive-shell hook skips a busy run instead of waiting. A home path
+  is only ever replaced by `mv -T --exchange` (an atomic swap), never deleted and re-created, and the
+  store copy is swapped the same way, so neither is ever missing; whatever the swap took out of home
+  is compared with the saved copy and, if different (a tool wrote meanwhile), saved as the newer one.
+- Only a mounted state folder counts (`mountpoint -q`): an empty mount-point folder left in the
+  volume by a run without the mount must not collect state.
 
 Known gap: an edit that replaces a file's link stays only in the volume until the next start or new
 interactive shell.
@@ -134,7 +151,7 @@ interactive shell.
 ### Container settings (in each project's `devcontainer.json`, identical for every project)
 
 - `mounts`: the home volume, plus
-  `type=bind,source=${localEnv:HOME}/devcontainer-homes/<home-volume>,target=/home/dev/.devcontainer-state`.
+  `type=bind,source=${localEnv:HOME}/devcontainer-homes/${localWorkspaceFolderBasename},target=/home/dev/.devcontainer-state`.
 - `containerEnv` (not `remoteEnv`, so `podman exec` shells from `devcontainer-connect` get it
   too): `HISTFILE=/home/dev/.devcontainer-state/history/zsh_history` (prezto's history module honours
   a preset `HISTFILE`; zsh may rewrite it by rename, so it is not a symlinked item) and
@@ -186,13 +203,17 @@ container's own layer. Two cheap guards:
 ### Template and `devcontainer-init`
 
 - `python-next/.devcontainer/devcontainer.json` gets the mount, `containerEnv`,
-  `initializeCommand` and `postStartCommand` for its default volume `home-python-next`.
+  `initializeCommand` and `postStartCommand`, all per project through `${localWorkspaceFolderBasename}`.
 - `devcontainer-init` (and `devcontainer-init.ps1`, kept in sync, ASCII only) already rewrites
-  the home volume name; it must also rewrite the `devcontainer-homes/<volume>` path.
+  the home volume name; it leaves the per-project state path alone (the `.ps1` switches it to
+  `${localEnv:USERPROFILE}` and makes `initializeCommand` a PowerShell command).
 - The image gains the interactive-shell guard; README and
   the repo `CLAUDE.md` document the layout. Rebuild and publish the image as usual.
 
 ### glidepath migration (home volume `python-next-home`, a legacy name kept as is)
+
+Done 2026-11-30 into `devcontainer-homes/python-next-home`, then renamed to
+`devcontainer-homes/glidepath` when folders became per project (owner, same day).
 
 1. Stop the glidepath container (no agents running).
 2. Copy the listed items (the image's list plus `/home/dev/.claude-api`) from the volume into

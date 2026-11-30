@@ -10,7 +10,10 @@ if [ ! -d "${DOTFILES_ROOT:-/opt/dotfiles}/.git" ] || [ ! -L "$HOME/.zshrc" ]; t
     /usr/local/bin/devcontainer-persist restore
     /usr/local/bin/setup-dotfiles.sh
     /usr/local/bin/install-tools.sh
+    # saved copies win over files the installs rewrote (as in postCreate.sh)
+    /usr/local/bin/devcontainer-persist restore
+else
+    /usr/local/bin/devcontainer-persist adopt
 fi
-/usr/local/bin/devcontainer-persist adopt
 
 exec "$@"
