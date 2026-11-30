@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - Mac paths: `$HOME/devcontainer-homes/<home-volume>/...` (written `${localEnv:HOME}/...` in `devcontainer.json`). Container paths: `/home/dev/...`. Never touch the Mac's own `$HOME/.claude`.
-- The five mounts, exactly: `claude/` -> `/home/dev/.claude`, `clauth/` -> `/home/dev/.clauth`, `gh/` -> `/home/dev/.config/gh`, `history/` -> `/home/dev/.history`, `known_hosts` (file) -> `/home/dev/.ssh/known_hosts`.
+- The template's six mounts, exactly: `claude/` -> `/home/dev/.claude`, `clauth/` -> `/home/dev/.clauth`, `config/` -> `/home/dev/.config` (whole directory; replaced `gh/` -> `/home/dev/.config/gh` on 2026-11-30, commit 678d9d9), `history/` -> `/home/dev/.history`, `known_hosts` (file) -> `/home/dev/.ssh/known_hosts`, `local/` -> `/home/dev/.devcontainer-local` (Task 6). glidepath alone adds `claude-api/` -> `/home/dev/.claude-api`. Tasks 3-5 below describe the original five as built; the later changes are recorded where they were made.
 - `containerEnv`, not `remoteEnv`: `HISTFILE=/home/dev/.history/zsh_history`. **Never set `CLAUDE_CONFIG_DIR`** (clauth owns it).
 - `/home/dev/.claude.json` is NOT kept, mounted, copied or linked for now (owner, 2026-11-29: deferred until clauth honors `CLAUDE_CONFIG_DIR`). Nothing in this plan touches it.
 - Nothing bulky or high-churn goes through a bind mount. Caches and installed tools stay in the volume.
@@ -166,38 +166,83 @@ git commit -m "devcontainer-init: rewrite devcontainer-homes paths for the chose
 - [ ] **Step 2:** Run all three test scripts again. Expected: all pass.
 - [ ] **Step 3:** Remove only the `<none>` images this build left behind, by exact ID (`podman rmi <id>`), never with `prune`.
 
-### Task 6: Migrate glidepath
+### Task 6: Keep the shell `.local` files on the host (`persist-local`)
+
+Spec section: "Shell `.local` files". Files **and folders** named `/home/dev/.*.local` (top level only) live in the `local/` mount and are symlinked back into home.
+
+**Files:**
+- Create: `python-next/persist-local.sh`, installed as `/usr/local/bin/persist-local`
+- Create: `python-next/tests/test-persist-local.sh`
+- Modify: `python-next/Dockerfile` (COPY + chmod next to the other scripts; append to `/etc/zshrc`: `[[ -o interactive ]] && /usr/local/bin/persist-local adopt`)
+- Modify: `python-next/postCreate.sh` (`/usr/local/bin/persist-local restore` **before** `setup-dotfiles.sh`)
+- Modify: `python-next/entrypoint.sh` (first run: `persist-local restore` before `setup-dotfiles.sh`; every start: `persist-local adopt`)
+- Modify: `python-next/.devcontainer/devcontainer.json` (sixth mount `local/` -> `/home/dev/.devcontainer-local`; `local` in `initializeCommand`; `"postStartCommand": "/usr/local/bin/persist-local adopt"`)
+- Modify: `python-next/tests/test-template-config.sh`, `tests/test-devcontainer-init.sh`, `devcontainer-init.ps1` (folder list `'claude','clauth','config','history','local'`)
+- Modify: `python-next/README.md` ("Where your data lives" table and a paragraph on `.local` files), `CLAUDE.md` (repo)
+
+**Interfaces:**
+- Produces: `persist-local restore|adopt`. Store: `$HOME/.devcontainer-local` (override with `PERSIST_LOCAL_DIR`, for tests). If the store is not a directory, exit 0 silently (plain `podman run` without the mount). Candidates: entries in `$HOME` matching `.?*.local` (files or folders), never `$HOME/.local`. One line per action on stderr (`persist-local: <what> <name>`), nothing when nothing changes. Exit 0 unless a move fails.
+  - `restore`: for each entry in the store (except `.replaced`): if `$HOME/<name>` is already a link to it, skip; if something else is there, move it to `<store>/.replaced/<name>.<YYYYmmddTHHMMSS>`; then `ln -s <store>/<name> $HOME/<name>`.
+  - `adopt`: for each candidate in `$HOME` that is not a symlink: if `<store>/<name>` exists, move it to `.replaced/<name>.<timestamp>`; move the candidate into the store; link it back. For each symlink in `$HOME` pointing into the store whose target is missing: remove it. Symlinks pointing elsewhere are left alone.
+- Consumes: the mount/`initializeCommand` shape from Task 3 and the rewrite from Task 4 (the new `local` path is covered by its generic `devcontainer-homes/home-python-next/` rewrite).
+
+- [ ] **Step 1: Write the failing test** `python-next/tests/test-persist-local.sh` (runs in the `python-next` image, `--userns=keep-id`, store at `$tmp/store` mounted on `/home/dev/.devcontainer-local`; scratch home files created inside the container). Assertions, each `PASS`/`FAIL`, exit non-zero on the first failure:
+  - **restore, file:** store has `.zshrc.local` = `SAVED`; home has a plain `.zshrc.local` = `SKEL`. After `restore`, `~/.zshrc.local` is a link to the store and reads `SAVED`; a file `.replaced/.zshrc.local.*` in the store reads `SKEL`.
+  - **restore, folder:** store has folder `.tool.local/` with `a`; after `restore`, `~/.tool.local/a` is readable through a link.
+  - **adopt, new file and folder:** plain `~/.new.local` and folder `~/.dir.local/b`; after `adopt` both are links, and `$tmp/store/.new.local`, `$tmp/store/.dir.local/b` exist on the Mac side.
+  - **adopt, replaced link:** store `.zshrc.local` = `OLD`, home plain `.zshrc.local` = `NEW` (as after `sed -i`); after `adopt` the store reads `NEW`, the link is back, and `.replaced/` holds `OLD`.
+  - **adopt, dangling link:** a link `~/.gone.local` into the store with no target is removed.
+  - **left alone:** `~/.local/` (with a file in it), `~/.zshrc` (plain), and `~/.other.local -> /tmp/x` are unchanged.
+  - **idempotent and quiet:** a second `adopt` and a second `restore` print nothing and change nothing (compare `ls -la` of home and store before and after).
+  - **no store:** with `PERSIST_LOCAL_DIR` pointing at a missing path, `adopt` exits 0 and prints nothing.
+  - **shell hook:** a plain `~/.hook.local` becomes a link after `zsh -i -c true`; `zsh -c true` prints nothing.
+- [ ] **Step 2: Update the config tests** first: `test-template-config.sh` expects six targets including `/home/dev/.devcontainer-local`, `local` created by `initializeCommand` and writable through its mount, and `postStartCommand == "/usr/local/bin/persist-local adopt"`; `test-devcontainer-init.sh` expects `devcontainer-homes/$VOL/local` and the ps1 list `'claude','clauth','config','history','local'`.
+- [ ] **Step 3: Run all three to verify they fail.** `bash python-next/tests/test-persist-local.sh`, `bash python-next/tests/test-template-config.sh`, `bash tests/test-devcontainer-init.sh`. Expected: FAIL (`persist-local: command not found`; five targets, not six; ps1 list lacks `local`).
+- [ ] **Step 4: Implement** the script (bash; GNU tools are fine, it only runs in the image), the Dockerfile, `postCreate.sh`, `entrypoint.sh`, `devcontainer.json`, `.ps1` and docs changes. Rebuild with `make -C python-next`.
+- [ ] **Step 5: Run all four suites to verify they pass** (the three above plus `test-workspaces-guard.sh`). Expected: `ALL PASS` from each, at most `SKIP ps1 run`.
+- [ ] **Step 6: Remove `<none>` images this build left, by exact ID. Commit.**
+
+```bash
+git add python-next/persist-local.sh python-next/tests/test-persist-local.sh python-next/Dockerfile python-next/postCreate.sh python-next/entrypoint.sh python-next/.devcontainer/devcontainer.json python-next/tests/test-template-config.sh tests/test-devcontainer-init.sh devcontainer-init.ps1 python-next/README.md CLAUDE.md
+git commit -m "python-next: keep the shell .local files on the host (persist-local)"
+```
+
+### Task 7: Migrate glidepath
 
 The owner must stop the glidepath devcontainer (no agents running) before Step 2, and rebuild it in VS Code at Step 6. Ask, and wait for confirmation, at both points.
 
 **Files:**
 - Modify: `/Users/jspv/src/glidepath/.devcontainer/devcontainer.json`
-- Create (Mac data, not in git): `$HOME/devcontainer-homes/python-next-home/{claude,clauth,gh,history}/` and `known_hosts`
+- Create (Mac data, not in git): `$HOME/devcontainer-homes/python-next-home/{claude,clauth,config,history,local,claude-api}/` and `known_hosts`
 
 **Interfaces:**
-- Consumes: the mount, `containerEnv` and `initializeCommand` shape from Task 3, with the volume `python-next-home`.
+- Consumes: the template's six mounts, `containerEnv`, `initializeCommand` and `postStartCommand` (Tasks 3 and 6), with the volume `python-next-home`, plus glidepath's own `claude-api/` -> `/home/dev/.claude-api`.
 
 - [ ] **Step 1: Confirm with the owner that glidepath is stopped.** Check `podman ps --filter label=devcontainer.local_folder=/Users/jspv/src/glidepath`. Expected: no rows.
-- [ ] **Step 2: Copy the data out.** Start a throwaway container, `--rm --user 0:0 -v python-next-home:/v:ro`, that runs `tar -C /v -cf - .claude .clauth .config/gh .ssh/known_hosts .zsh_history`. Stream it to the Mac and unpack into a staging folder there. Then move each item into place under `$HOME/devcontainer-homes/python-next-home/`:
+- [ ] **Step 2: Copy the data out.** Start a throwaway container, `--rm --user 0:0 -v python-next-home:/v:ro`, that runs `tar -C /v -cf - .claude .clauth .config .claude-api .ssh/known_hosts .zsh_history` plus every top-level `.?*.local` entry (not `.local`). Stream it to the Mac and unpack into a staging folder there. Then move each item into place under `$HOME/devcontainer-homes/python-next-home/`:
   - `.claude` -> `claude/`
   - `.clauth` -> `clauth/`
-  - `.config/gh` -> `gh/`
+  - `.config` -> `config/`
+  - `.claude-api` -> `claude-api/`
   - `.zsh_history` -> `history/zsh_history`
   - `.ssh/known_hosts` -> `known_hosts`
+  - each `.<name>.local` -> `local/.<name>.local`
 
   Nothing goes through a bind mount from inside the VM.
 - [ ] **Step 3: Verify the copy.** Expected: these all match the volume.
   - The count of `.jsonl` files under `claude/projects`.
   - The total byte count of `claude/`.
   - The line count of `zsh_history`.
-- [ ] **Step 4: Edit glidepath's `devcontainer.json`.** Add the mounts, `containerEnv` and `initializeCommand` from Task 3 with `python-next-home` in place of `home-python-next`. Keep its existing mounts (`/etc/localtime`, `tax-reference-data`, `us-tax-reference-data`, the `python-next-home` volume).
+  - The `.jsonl` count under `claude-api/projects`, the file count of `config/`, and the list of `.local` names.
+- [ ] **Step 4: Edit glidepath's `devcontainer.json`.** Add the six mounts, `containerEnv`, `initializeCommand` and `postStartCommand` from the template with `python-next-home` in place of `home-python-next`, plus the `claude-api/` mount (and `claude-api` in `initializeCommand`). Keep its existing mounts (`/etc/localtime`, `tax-reference-data`, `us-tax-reference-data`, the `python-next-home` volume).
 - [ ] **Step 5: Commit in glidepath.**
 
 ```bash
 cd /Users/jspv/src/glidepath
 git add .devcontainer/devcontainer.json
-git commit -m "V_6.5: devcontainer: keep Claude, clauth, gh, ssh and history on the host" -m "- Bind-mount them from ~/devcontainer-homes/python-next-home so Time Machine backs them up
-- HISTFILE on the mount; initializeCommand creates the host folders"
+git commit -m "V_6.5: devcontainer: keep Claude, clauth, config, ssh, history and .local files on the host" -m "- Bind-mount them from ~/devcontainer-homes/python-next-home so Time Machine backs them up
+- Also .claude-api (the claude_api.sh wrapper's transcripts and cost log)
+- HISTFILE on the mount; initializeCommand creates the host folders; persist-local links the .local files"
 ```
 
 - [ ] **Step 6: The owner rebuilds the container.** Ask the owner to run "Dev Containers: Rebuild Container" for glidepath in VS Code, and wait for confirmation.
@@ -205,22 +250,24 @@ git commit -m "V_6.5: devcontainer: keep Claude, clauth, gh, ssh and history on 
   - **Sessions:** `csess "" 5` lists the same newest sessions as before.
   - **clauth:** `clauth which` prints the profile.
   - **GitHub:** `gh auth status` is logged in.
+  - **Config:** `~/.config/glidepath/logins` and `~/.config/fred/api_key` exist; `~/.claude-api/costs.tsv` exists.
+  - **`.local` files:** each `~/.*.local` is a link into `~/.devcontainer-local`, and `~/.zshrc.local` still holds the `CLAUDECODE` fix.
   - **History:** `podman exec -it <c> zsh -i -c 'fc -l -1'` shows old history, and `printenv HISTFILE` is the mount path.
   - **Guard:** `workspaces-guard` prints nothing.
   - **Ownership:** `ls -ln` on each mount shows uid 501, and `dev` can write a file there.
 - [ ] **Step 8: Rollback if Step 7 fails.** `git revert` the Step 5 commit and have the owner rebuild. The data is still in the volume, untouched. Report what failed.
 
-### Task 7: Time Machine exclusion
+### Task 8: Time Machine exclusion
 
 - [ ] **Step 1: Check nothing else in the VM is the only copy.** Run `podman volume ls`. Expected: only `python-next-home` and `vscode`, or any others explained to the owner. Images are all rebuildable from `~/src/devcontainers`. Every running container's `workspaces-guard` prints nothing.
 - [ ] **Step 2: Exclude the VM disk.** `tmutil addexclusion "$HOME/.local/share/containers/podman/machine"`, then `tmutil isexcluded` on it. Expected: `[Excluded]`. `tmutil isexcluded "$HOME/devcontainer-homes"`. Expected: `[Included]`.
 - [ ] **Step 3: Tell the owner** that the next Time Machine backup will no longer copy the VM disk, and that the local snapshots holding it expire within about 24 hours.
 
-### Task 8: Cleanup
+### Task 9: Cleanup
 
 - [ ] **Step 1: Remove the backup script.** Delete the uncommitted `/Users/jspv/src/dotfiles/bin/podman-backup`. `git -C /Users/jspv/src/dotfiles status --short` must show nothing for it afterwards.
 - [ ] **Step 2: Ask before deleting the old copies.** Ask the owner whether to delete `$HOME/Backups/podman` and `$HOME/podman-rescue`. Delete only on a yes.
-- [ ] **Step 3: Record the follow-up.** Add a note to the spikes file: after 2026-12-04, remove the hidden in-volume copies (`.claude`, `.clauth`, `.config/gh`, `.ssh/known_hosts`, `.zsh_history`) from `python-next-home` with a throwaway container. Commit.
+- [ ] **Step 3: Record the follow-up.** Add a note to the spikes file: after 2026-12-04, remove the hidden in-volume copies (`.claude`, `.clauth`, `.config`, `.claude-api`, `.ssh/known_hosts`, `.zsh_history`, and the `.local` files now in `local/.replaced/`) from `python-next-home` with a throwaway container. Commit.
 
 ```bash
 git add docs/superpowers/specs/2026-11-27-devcontainer-state-spikes.md
