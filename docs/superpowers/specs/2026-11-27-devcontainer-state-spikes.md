@@ -66,3 +66,20 @@ Throwaway container, no network, the `~/.claude` folder mounted from the Mac, sy
 Not possible by (a) a clauth setting, (b) a single-file mount, or (c) a symlink. Owner decision
 (2026-11-29): `.claude.json` is left out of this work and revisited when clauth honors
 `CLAUDE_CONFIG_DIR`; a bug report is being filed with clauth. The plan continues without it.
+
+Update (owner, 2026-11-30): `.claude.json` is now listed "for now". The symlink is still replaced
+by clauth's rename, but `devcontainer-persist adopt` re-links it at each new shell and container
+start (the newer file wins), so the Mac copy is at most that old. Revisit when clauth is fixed.
+
+## Follow-up: remove the set-aside copies (after 2026-12-04)
+
+The glidepath migration (2026-11-30) left copies to fall back on. Once the new setup has run for a
+few days, remove them:
+
+- In the `python-next-home` volume (from inside the glidepath container, or a throwaway container
+  with the volume mounted): `/home/dev/.claude.conflict-20261130T174821`, `.clauth.conflict-…`,
+  `.claude-api.conflict-…`, `.codegraphcontext.conflict-…`, both `.config.conflict-…` (about 4 GB),
+  and the old `/home/dev/.zsh_history`. Also `/home/dev/.claude.json.bak-20261118` and the stale
+  `/home/dev/.claude.json.tmp.*`.
+- On the Mac: the files in `~/devcontainer-homes/python-next-home/.replaced/` dated 20261130T1748*.
+- `~/podman-rescue` (3.9 GB, an earlier rescue copy) if the owner agrees; Time Machine has it.
