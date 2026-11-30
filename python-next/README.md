@@ -161,7 +161,7 @@ mounts them, with one folder per home volume (projects that share a home volume 
 |---|---|
 | `claude/` | `/home/dev/.claude` (Claude Code sessions, memory, settings, history) |
 | `clauth/` | `/home/dev/.clauth` (clauth logins and profiles) |
-| `gh/` | `/home/dev/.config/gh` (GitHub CLI login) |
+| `config/` | `/home/dev/.config` (the whole directory: GitHub CLI login, app config and API keys) |
 | `history/` | `/home/dev/.history` (zsh history, via `HISTFILE`) |
 | `known_hosts` (a file) | `/home/dev/.ssh/known_hosts` |
 

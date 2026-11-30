@@ -55,7 +55,7 @@ PY
 }
 
 # 1. Config shape.
-want=$'/home/dev/.claude\n/home/dev/.clauth\n/home/dev/.config/gh\n/home/dev/.history\n/home/dev/.ssh/known_hosts'
+want=$'/home/dev/.claude\n/home/dev/.clauth\n/home/dev/.config\n/home/dev/.history\n/home/dev/.ssh/known_hosts'
 got=$(cfg targets)
 [ "$got" = "$want" ] || fail "host-state mount targets are wrong" "want:" "$want" "got:" "$got"
 pass "exactly the five host-state mounts"
@@ -80,7 +80,7 @@ init=$(cfg init)
 base="$tmp/h/devcontainer-homes/$VOLUME"
 mkdir -p "$tmp/h"
 HOME="$tmp/h" sh -c "$init" || fail "initializeCommand failed on a first start" "$init"
-for d in claude clauth gh history; do
+for d in claude clauth config history; do
     [ -d "$base/$d" ] || fail "initializeCommand did not create $base/$d"
 done
 [ -f "$base/known_hosts" ] || fail "initializeCommand did not create $base/known_hosts"
@@ -94,15 +94,15 @@ args=()
 while IFS= read -r s; do args+=(-v "$s"); done < <(cfg vopts "$tmp/h")
 out=$(podman run --rm --userns=keep-id --network none --entrypoint sh -e HISTFILE="$(cfg histfile)" "${args[@]}" "$IMAGE" -c '
     set -e
-    for d in .claude .clauth .config/gh .history; do echo ok > /home/dev/$d/probe; done
+    for d in .claude .clauth .config .history; do echo ok > /home/dev/$d/probe; done
     echo "github.com ssh-ed25519 APPENDED" >> /home/dev/.ssh/known_hosts
-    touch /home/dev/.config/other /home/dev/.ssh/other || echo "PARENT-NOT-WRITABLE"
+    touch /home/dev/.ssh/other || echo "PARENT-NOT-WRITABLE"
     printenv HISTFILE' 2>&1)
 printf '%s\n' "$out" | grep -q 'PARENT-NOT-WRITABLE' &&
-    fail "dev cannot write to /home/dev/.config or /home/dev/.ssh (parents of nested mounts must be dev-owned)" "$out"
+    fail "dev cannot write to /home/dev/.ssh (parent of the known_hosts mount must be dev-owned)" "$out"
 [ "$(printf '%s\n' "$out" | tail -1)" = "/home/dev/.history/zsh_history" ] || fail "HISTFILE is not visible in the container" "$out"
 me=$(id -u)
-for f in claude/probe clauth/probe gh/probe history/probe known_hosts; do
+for f in claude/probe clauth/probe config/probe history/probe known_hosts; do
     [ -e "$base/$f" ] || fail "$f did not reach the Mac side" "$out"
     [ "$(python3 -I -c 'import os,sys;print(os.stat(sys.argv[1]).st_uid)' "$base/$f")" = "$me" ] ||
         fail "$f is not owned by the Mac user" "$out"

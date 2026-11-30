@@ -18,7 +18,7 @@
     // stays in the volume above and is rebuilt. initializeCommand creates these folders.
     "type=bind,source=${localEnv:HOME}/devcontainer-homes/home-python-next/claude,target=/home/dev/.claude",
     "type=bind,source=${localEnv:HOME}/devcontainer-homes/home-python-next/clauth,target=/home/dev/.clauth",
-    "type=bind,source=${localEnv:HOME}/devcontainer-homes/home-python-next/gh,target=/home/dev/.config/gh",
+    "type=bind,source=${localEnv:HOME}/devcontainer-homes/home-python-next/config,target=/home/dev/.config",
     "type=bind,source=${localEnv:HOME}/devcontainer-homes/home-python-next/history,target=/home/dev/.history",
     "type=bind,source=${localEnv:HOME}/devcontainer-homes/home-python-next/known_hosts,target=/home/dev/.ssh/known_hosts"
   ],
@@ -27,7 +27,7 @@
     "HISTFILE": "/home/dev/.history/zsh_history"
   },
   // Runs on the host before the container starts: a missing host folder would stop the mounts.
-  "initializeCommand": "mkdir -p \"$HOME/devcontainer-homes/home-python-next/claude\" \"$HOME/devcontainer-homes/home-python-next/clauth\" \"$HOME/devcontainer-homes/home-python-next/gh\" \"$HOME/devcontainer-homes/home-python-next/history\" && touch \"$HOME/devcontainer-homes/home-python-next/known_hosts\"",
+  "initializeCommand": "mkdir -p \"$HOME/devcontainer-homes/home-python-next/claude\" \"$HOME/devcontainer-homes/home-python-next/clauth\" \"$HOME/devcontainer-homes/home-python-next/config\" \"$HOME/devcontainer-homes/home-python-next/history\" && touch \"$HOME/devcontainer-homes/home-python-next/known_hosts\"",
   // Chrome DevTools Protocol port — used by Playwright for browser debugging
   "forwardPorts": [9222],
   "postCreateCommand": "/usr/local/bin/postCreate.sh",

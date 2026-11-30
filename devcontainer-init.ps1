@@ -125,7 +125,7 @@ function Convert-HostStatePaths([string]$Json, [string]$HomeVolume) {
     $Json = $Json -replace '\$\{localEnv:HOME\}', '$${localEnv:USERPROFILE}'
 
     $script = @'
-$h = Join-Path $env:USERPROFILE 'devcontainer-homes/@@VOLUME@@'; 'claude','clauth','gh','history' | ForEach-Object { New-Item -ItemType Directory -Force -Path (Join-Path $h $_) | Out-Null }; $k = Join-Path $h 'known_hosts'; if (-not (Test-Path $k)) { New-Item -ItemType File -Path $k | Out-Null }
+$h = Join-Path $env:USERPROFILE 'devcontainer-homes/@@VOLUME@@'; 'claude','clauth','config','history' | ForEach-Object { New-Item -ItemType Directory -Force -Path (Join-Path $h $_) | Out-Null }; $k = Join-Path $h 'known_hosts'; if (-not (Test-Path $k)) { New-Item -ItemType File -Path $k | Out-Null }
 '@
     $script = $script.Replace('@@VOLUME@@', $HomeVolume).Trim()
     $command = 'powershell -NoProfile -Command "' + $script + '"'

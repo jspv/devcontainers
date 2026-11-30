@@ -29,7 +29,7 @@ check_json() {
     for want in \
         "$homevar/devcontainer-homes/$VOL/claude" \
         "$homevar/devcontainer-homes/$VOL/clauth" \
-        "$homevar/devcontainer-homes/$VOL/gh" \
+        "$homevar/devcontainer-homes/$VOL/config" \
         "$homevar/devcontainer-homes/$VOL/history" \
         "$homevar/devcontainer-homes/$VOL/known_hosts" \
         "\"source\": \"$VOL\""; do
@@ -71,6 +71,10 @@ for want in 'devcontainer-homes' 'USERPROFILE' 'powershell -NoProfile'; do
     grep -qF -- "$want" "$REPO/devcontainer-init.ps1" || fail "devcontainer-init.ps1 lacks the rewrite for: $want"
 done
 pass "devcontainer-init.ps1 rewrites the state paths (static check)"
+
+grep -qF "'claude','clauth','config','history'" "$REPO/devcontainer-init.ps1" ||
+    fail "devcontainer-init.ps1 initializeCommand must create the same folders as the template (claude, clauth, config, history)"
+pass "devcontainer-init.ps1 creates the same host folders as the template (static check)"
 
 # 4. run the ps1 for real when PowerShell is available
 if command -v pwsh >/dev/null 2>&1; then
