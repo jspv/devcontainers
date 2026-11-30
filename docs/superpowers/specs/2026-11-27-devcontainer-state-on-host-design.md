@@ -122,7 +122,9 @@ The dotfiles repo (`/Users/jspv/src/dotfiles`) loads per-machine overrides from 
 always with an existence test that follows symlinks (`[[ -f ~/.zshrc.local ]] && source ...`).
 In the container these hold real fixes (for example the 2026-11-30 `CLAUDECODE` alias fix in
 `~/.zshrc.local`) and new ones will appear, so a fixed list of file mounts does not fit. Scope:
-regular files matching `/home/dev/.*.local` at the top level of home, nothing else.
+files **and folders** matching `/home/dev/.*.local` at the top level of home, as dotfiles' `link_file`
+links both (`aws.symlink/` -> `~/.aws`). Never `/home/dev/.local` (XDG tools and caches, 13 GB): the
+pattern does not match it, and the script excludes it by name as well.
 
 Approach, borrowed from the dotfiles `link_file`: the real files live in the `local/` mount; each
 `/home/dev/.<name>.local` is a symlink to `/home/dev/.devcontainer-local/.<name>.local`. A script in
@@ -133,8 +135,9 @@ the image, `persist-local`, keeps it that way and is idempotent and silent when 
   file already in home is moved to `local/.replaced/<name>.<timestamp>` first. The bootstrap then
   finds the saved `.local` files instead of creating fresh ones.
 - `persist-local adopt`, run by `postStartCommand` (every start) and at each new interactive zsh
-  (next to the `/workspaces` guard): move every plain `/home/dev/.*.local` file into the mount and
-  link it back. If the mount already has that name, the home file is a newer edit (a tool saved by
+  (next to the `/workspaces` guard): move every `/home/dev/.*.local` file or folder that is not a
+  link into the mount and link it back (a linked folder is never broken by rename-saves, since tools
+  write inside it). If the mount already has that name, the home file is a newer edit (a tool saved by
   rename and replaced the link: `sed -i`, editors, Claude's edits), so it wins and the old mount
   copy goes to `local/.replaced/`. A link into the mount whose target is gone (deleted on the Mac)
   is removed.
