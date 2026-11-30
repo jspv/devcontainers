@@ -23,8 +23,9 @@ recreate the machine, build the image, reopen the devcontainer; nothing of value
 ## Goals
 
 - After a VM loss, these survive with no extra step: Claude Code sessions, memory, settings,
-  prompt history; Claude login profiles (`/home/dev/.clauth`); GitHub CLI auth
-  (`/home/dev/.config/gh`); `/home/dev/.ssh/known_hosts`; zsh history. Code already survives (bind mounts).
+  prompt history; Claude login profiles (`/home/dev/.clauth`); all of `/home/dev/.config` (GitHub
+  CLI auth, app config and API keys, owner 2026-11-30); `/home/dev/.ssh/known_hosts`; zsh history;
+  the shell override files `/home/dev/.*.local` (owner 2026-11-30). Code already survives (bind mounts).
 - Works for every future project created from the `python-next` template, including several
   devcontainers at once, and projects that share a home volume (an existing, deliberate
   feature of this repo) share their state folder too.
@@ -76,16 +77,21 @@ Mac (source)                                   container (target)
 /Users/jspv/devcontainer-homes/<home-volume>/
     claude/              -> /home/dev/.claude            (dir mount)
     clauth/              -> /home/dev/.clauth            (dir mount)
-    gh/                  -> /home/dev/.config/gh         (dir mount)
+    config/              -> /home/dev/.config            (dir mount; was gh/ only until 2026-11-30)
     history/             -> /home/dev/.history           (dir mount; zsh history file inside)
     known_hosts          -> /home/dev/.ssh/known_hosts   (single-file mount)
+    local/               -> /home/dev/.devcontainer-local (dir mount; the real .local files, see below)
 ```
+
+glidepath alone also mounts `claude-api/ -> /home/dev/.claude-api` (its `scripts/claude_api.sh`
+wrapper's config dir: API-run transcripts and `costs.tsv`). It is glidepath's convention, not
+Claude's, so it lives in glidepath's `devcontainer.json`, not the template.
 
 The rest of `/home/dev` stays the existing named volume.
 
 ### Container settings (in each project's `devcontainer.json`)
 
-- `mounts`: the five bind mounts above, sources written as
+- `mounts`: the six bind mounts above, sources written as
   `${localEnv:HOME}/devcontainer-homes/<home-volume>/...` (exact Windows-safe form is the
   builder's call, keeping `devcontainer-init.ps1` working).
 - `containerEnv` (not `remoteEnv`, so `podman exec` shells from `devcontainer-connect` get it
@@ -108,6 +114,35 @@ the global `/home/dev/.claude.json` is the one item a directory mount does not c
 
 Sizes (glidepath, 2026-11-21): `/home/dev/.claude` 3.0 GB, of which `projects` (transcripts) is 3.0 GB;
 everything else is under 40 MB. Mounting all of `/home/dev/.claude` is therefore not bulk.
+
+### Shell `.local` files (owner, 2026-11-30)
+
+The dotfiles repo (`/Users/jspv/src/dotfiles`) loads per-machine overrides from `~/.zshrc.local`,
+`~/.zprofile.local`, `~/.zshenv.local`, `~/.aliases.local`, `~/.bash_profile.local` and others,
+always with an existence test that follows symlinks (`[[ -f ~/.zshrc.local ]] && source ...`).
+In the container these hold real fixes (for example the 2026-11-30 `CLAUDECODE` alias fix in
+`~/.zshrc.local`) and new ones will appear, so a fixed list of file mounts does not fit. Scope:
+regular files matching `/home/dev/.*.local` at the top level of home, nothing else.
+
+Approach, borrowed from the dotfiles `link_file`: the real files live in the `local/` mount; each
+`/home/dev/.<name>.local` is a symlink to `/home/dev/.devcontainer-local/.<name>.local`. A script in
+the image, `persist-local`, keeps it that way and is idempotent and silent when nothing changes:
+
+- `persist-local restore`, run by `postCreate.sh` (and `entrypoint.sh` on first run) **before**
+  the dotfiles bootstrap: link every file in the mount into home. The mount copy wins; a plain
+  file already in home is moved to `local/.replaced/<name>.<timestamp>` first. The bootstrap then
+  finds the saved `.local` files instead of creating fresh ones.
+- `persist-local adopt`, run by `postStartCommand` (every start) and at each new interactive zsh
+  (next to the `/workspaces` guard): move every plain `/home/dev/.*.local` file into the mount and
+  link it back. If the mount already has that name, the home file is a newer edit (a tool saved by
+  rename and replaced the link: `sed -i`, editors, Claude's edits), so it wins and the old mount
+  copy goes to `local/.replaced/`. A link into the mount whose target is gone (deleted on the Mac)
+  is removed.
+
+Known gap: an edit that replaces a link stays only in the volume until the next start or new
+interactive shell. Rejected: changing the dotfiles to read `.local` files from another folder (edits
+a repo shared with other machines, and misses tools that write `~/.x.local` directly); one file
+mount per file (needs the list in advance, and a rename onto a mounted file fails).
 
 ### Claude Code settings
 
@@ -138,7 +173,7 @@ container's own layer. Two cheap guards:
 ### glidepath migration (home volume `python-next-home`, a legacy name kept as is)
 
 1. Stop the glidepath container (no agents running).
-2. Copy the five items from the volume into `/Users/jspv/devcontainer-homes/python-next-home/` with a
+2. Copy the items (the template's six, plus `/home/dev/.claude-api`; the `.local` files go into `local/`) from the volume into `/Users/jspv/devcontainer-homes/python-next-home/` with a
    throwaway container (read-only volume mount, stream to the Mac; do not write through the
    shared folder from inside the VM).
 3. Verify counts against the volume (e.g. session `.jsonl` count, total bytes of `claude/`).
