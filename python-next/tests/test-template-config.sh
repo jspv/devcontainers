@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
-# Tests for python-next/.devcontainer/devcontainer.json: the host-state mounts, HISTFILE and the
-# initializeCommand that creates the host folders. Needs podman and the built python-next image.
+# Tests for python-next/.devcontainer/devcontainer.json and the image's list of kept items: the one
+# state mount, its environment, the lifecycle hooks, and that kept data reaches the Mac.
+# Needs podman and the built python-next image.
 #   bash python-next/tests/test-template-config.sh          (IMAGE=<tag> to test another image)
 # Exits non-zero at the first failed assertion.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 CONFIG=${CONFIG:-$HERE/../.devcontainer/devcontainer.json}
+POSTCREATE=$HERE/../postCreate.sh
 IMAGE=${IMAGE:-python-next:latest}
 VOLUME=${VOLUME:-home-python-next}
+STATE_SRC='${localEnv:HOME}/devcontainer-homes/'"$VOLUME"
+STATE=/home/dev/.devcontainer-state
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
@@ -18,11 +22,11 @@ fail() {
     exit 1
 }
 
-# cfg <what> [home]: read the JSONC config and print one fact about it.
+# cfg <what>: read the JSONC config and print one fact about it.
 cfg() {
-    python3 -I - "$CONFIG" "$1" "${2:-}" <<'PY'
+    python3 -I - "$CONFIG" "$1" <<'PY'
 import json, sys
-path, what, home = sys.argv[1:4]
+path, what = sys.argv[1:3]
 text = "\n".join(l for l in open(path).read().splitlines() if not l.lstrip().startswith("//"))
 c = json.loads(text)
 
@@ -32,82 +36,76 @@ def mounts():
             m = dict(kv.split("=", 1) if "=" in kv else (kv, "") for kv in m.split(","))
         yield m
 
-host = [m for m in mounts() if "devcontainer-homes" in m.get("source", "")]
-if what == "targets":
-    print("\n".join(sorted(m["target"] for m in host)))
-elif what == "bad-sources":
-    import os
-    prefix = "${localEnv:HOME}/devcontainer-homes/" + os.environ["VOLUME"] + "/"
+if what == "binds":
     for m in mounts():
-        s = m.get("source", "")
-        if m.get("type") == "bind" and s != "/etc/localtime" and not s.startswith(prefix):
-            print(s)
-elif what == "histfile":
-    print(c.get("containerEnv", {}).get("HISTFILE", ""))
+        if m.get("type") == "bind" and m.get("source") != "/etc/localtime":
+            print(m["source"] + " -> " + m["target"])
 elif what == "aws":
     print(sum(".aws" in json.dumps(m) for m in mounts()))
-elif what == "init":
-    print(c.get("initializeCommand", ""))
-elif what == "vopts":
-    for m in host:
-        print(m["source"].replace("${localEnv:HOME}", home) + ":" + m["target"])
+elif what.startswith("env:"):
+    print(c.get("containerEnv", {}).get(what[4:], ""))
+else:
+    print(c.get(what, ""))
 PY
 }
 
-# 1. Config shape.
-want=$'/home/dev/.claude\n/home/dev/.clauth\n/home/dev/.config\n/home/dev/.history\n/home/dev/.ssh/known_hosts'
-got=$(cfg targets)
-[ "$got" = "$want" ] || fail "host-state mount targets are wrong" "want:" "$want" "got:" "$got"
-pass "exactly the five host-state mounts"
+# 1. Config shape: one state mount, its environment and hooks.
+got=$(cfg binds)
+[ "$got" = "$STATE_SRC -> $STATE" ] || fail "expected exactly one state bind mount" "want: $STATE_SRC -> $STATE" "got:" "$got"
+pass "exactly one state mount: devcontainer-homes/$VOLUME -> $STATE"
 
-bad=$(VOLUME=$VOLUME cfg bad-sources)
-[ -z "$bad" ] || fail "every host bind source must start with \${localEnv:HOME}/devcontainer-homes/$VOLUME/" "$bad"
-pass "host sources live under devcontainer-homes/$VOLUME"
+[ "$(cfg env:HISTFILE)" = "$STATE/history/zsh_history" ] || fail "containerEnv.HISTFILE is wrong" "$(cfg env:HISTFILE)"
+[ "$(cfg env:DEVCONTAINER_PERSIST_CONF)" = '${containerWorkspaceFolder}/.devcontainer/persist.conf' ] ||
+    fail "containerEnv.DEVCONTAINER_PERSIST_CONF is wrong" "$(cfg env:DEVCONTAINER_PERSIST_CONF)"
+pass "HISTFILE and DEVCONTAINER_PERSIST_CONF are set in containerEnv"
 
-[ "$(cfg histfile)" = "/home/dev/.history/zsh_history" ] || fail "containerEnv.HISTFILE is wrong" "$(cfg histfile)"
-pass "HISTFILE points into the history mount"
+[ "$(cfg postStartCommand)" = "/usr/local/bin/devcontainer-persist adopt" ] || fail "postStartCommand is wrong" "$(cfg postStartCommand)"
+r=$(grep -n 'devcontainer-persist restore' "$POSTCREATE" | head -1 | cut -d: -f1)
+d=$(grep -n 'setup-dotfiles' "$POSTCREATE" | head -1 | cut -d: -f1)
+[ -n "$r" ] && [ -n "$d" ] && [ "$r" -lt "$d" ] || fail "postCreate.sh must run 'devcontainer-persist restore' before setup-dotfiles"
+pass "restore runs at creation before the dotfiles; adopt runs at every start"
 
 [ "$(cfg aws)" = "0" ] || fail "no mount may involve AWS"
-pass "no AWS mounts"
+grep -q 'CLAUDE_CONFIG_DIR' "$CONFIG" && fail "CLAUDE_CONFIG_DIR must not appear in the config (clauth owns it)"
+pass "no AWS mounts and no CLAUDE_CONFIG_DIR"
 
-n=$(grep -c 'CLAUDE_CONFIG_DIR' "$CONFIG")
-[ "$n" -eq 0 ] || fail "CLAUDE_CONFIG_DIR must not appear in the config (clauth owns it)"
-pass "CLAUDE_CONFIG_DIR is not set"
-
-# 2. First start: the initializeCommand creates every host folder, and is safe to run again.
-init=$(cfg init)
+# 2. First start: initializeCommand creates the state folder, and is safe to run again.
+init=$(cfg initializeCommand)
 [ -n "$init" ] || fail "initializeCommand is missing"
-base="$tmp/h/devcontainer-homes/$VOLUME"
 mkdir -p "$tmp/h"
 HOME="$tmp/h" sh -c "$init" || fail "initializeCommand failed on a first start" "$init"
-for d in claude clauth config history; do
-    [ -d "$base/$d" ] || fail "initializeCommand did not create $base/$d"
-done
-[ -f "$base/known_hosts" ] || fail "initializeCommand did not create $base/known_hosts"
-echo "github.com ssh-ed25519 KEEPME" > "$base/known_hosts"
+base="$tmp/h/devcontainer-homes/$VOLUME"
+[ -d "$base/history" ] || fail "initializeCommand did not create $base/history"
+echo keep > "$base/history/zsh_history"
 HOME="$tmp/h" sh -c "$init" || fail "initializeCommand failed when run a second time"
-grep -q KEEPME "$base/known_hosts" || fail "initializeCommand must not truncate an existing known_hosts"
-pass "initializeCommand creates the host folders and is idempotent"
+grep -q keep "$base/history/zsh_history" || fail "initializeCommand must not touch existing data"
+pass "initializeCommand creates the state folder and is idempotent"
 
-# 3. The mounts work: dev can write through every one, parents stay usable, files are owned by the Mac user.
-args=()
-while IFS= read -r s; do args+=(-v "$s"); done < <(cfg vopts "$tmp/h")
-out=$(podman run --rm --userns=keep-id --network none --entrypoint sh -e HISTFILE="$(cfg histfile)" "${args[@]}" "$IMAGE" -c '
+# 3. The image's default list.
+list=$(podman run --rm --entrypoint cat "$IMAGE" /etc/devcontainer-persist.conf | sed 's/#.*//; s/[[:space:]]*$//' | grep -v '^$')
+for want in .claude/ .clauth/ .config/ .ssh/known_hosts '.?*.local'; do
+    printf '%s\n' "$list" | grep -qxF -- "$want" || fail "/etc/devcontainer-persist.conf lacks $want" "$list"
+done
+pass "the image lists .claude/ .clauth/ .config/ .ssh/known_hosts .?*.local"
+
+# 4. Kept data reaches the Mac through the mount, owned by the Mac user; HISTFILE is visible.
+out=$(podman run --rm --userns=keep-id --network none --entrypoint bash -e HISTFILE="$(cfg env:HISTFILE)" \
+    -v "$base:$STATE" "$IMAGE" -c '
     set -e
-    for d in .claude .clauth .config .history; do echo ok > /home/dev/$d/probe; done
-    echo "github.com ssh-ed25519 APPENDED" >> /home/dev/.ssh/known_hosts
-    touch /home/dev/.ssh/other || echo "PARENT-NOT-WRITABLE"
+    /usr/local/bin/devcontainer-persist restore 2>/dev/null
+    echo ok > ~/.claude/probe
+    echo ok > ~/.config/probe
+    echo "github.com ssh-ed25519 APPENDED" >> ~/.ssh/known_hosts
+    echo ": 1:0;echo hi" >> "$HISTFILE"
     printenv HISTFILE' 2>&1)
-printf '%s\n' "$out" | grep -q 'PARENT-NOT-WRITABLE' &&
-    fail "dev cannot write to /home/dev/.ssh (parent of the known_hosts mount must be dev-owned)" "$out"
-[ "$(printf '%s\n' "$out" | tail -1)" = "/home/dev/.history/zsh_history" ] || fail "HISTFILE is not visible in the container" "$out"
+[ "$(printf '%s\n' "$out" | tail -1)" = "$STATE/history/zsh_history" ] || fail "HISTFILE is not visible in the container" "$out"
 me=$(id -u)
-for f in claude/probe clauth/probe config/probe history/probe known_hosts; do
+for f in home/.claude/probe home/.config/probe home/.ssh/known_hosts history/zsh_history; do
     [ -e "$base/$f" ] || fail "$f did not reach the Mac side" "$out"
     [ "$(python3 -I -c 'import os,sys;print(os.stat(sys.argv[1]).st_uid)' "$base/$f")" = "$me" ] ||
         fail "$f is not owned by the Mac user" "$out"
 done
-grep -q APPENDED "$base/known_hosts" || fail "the known_hosts append did not reach the Mac side"
-pass "every mount is writable from the container, and its files reach the Mac owned by the Mac user"
+grep -q APPENDED "$base/home/.ssh/known_hosts" || fail "the known_hosts append did not reach the Mac side"
+pass "kept items and history reach the Mac through the one mount, owned by the Mac user"
 
 echo "ALL PASS"

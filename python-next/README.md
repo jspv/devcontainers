@@ -153,19 +153,40 @@ Your `python-next-home` volume is preserved across rebuilds, so Claude/Codex/Pla
 ## Where your data lives
 
 The Podman VM disk is disposable: if the VM is lost or corrupted you rebuild it and lose nothing that
-matters. To make that true, what can't be rebuilt lives in plain folders on the Mac (backed up file by
-file by Time Machine), not in the VM. The devcontainer config in `.devcontainer/devcontainer.json`
-mounts them, with one folder per home volume (projects that share a home volume share these folders):
+matters. To make that true, what can't be rebuilt lives in a plain folder on the Mac (backed up file by
+file by Time Machine), not in the VM. Each container has **one** extra mount, the state folder, with one
+folder per home volume (projects that share a home volume share it):
 
-| On the Mac (`~/devcontainer-homes/<home-volume>/`) | In the container |
+| On the Mac | In the container |
 |---|---|
-| `claude/` | `/home/dev/.claude` (Claude Code sessions, memory, settings, history) |
-| `clauth/` | `/home/dev/.clauth` (clauth logins and profiles) |
-| `config/` | `/home/dev/.config` (the whole directory: GitHub CLI login, app config and API keys) |
-| `history/` | `/home/dev/.history` (zsh history, via `HISTFILE`) |
-| `known_hosts` (a file) | `/home/dev/.ssh/known_hosts` |
+| `~/devcontainer-homes/<home-volume>/` | `/home/dev/.devcontainer-state` |
+| `.../home/` | the kept items, at their paths relative to home |
+| `.../history/zsh_history` | zsh history (`HISTFILE` points here) |
+| `.../.replaced/` | older copies of files that `devcontainer-persist` set aside |
 
-`initializeCommand` creates these folders before the container starts, so a first start just works.
+**What is kept is a list.** `/etc/devcontainer-persist.conf` in the image (from
+[`devcontainer-persist.conf`](devcontainer-persist.conf)) names the items; `devcontainer-persist` makes
+each one a symlink into the state folder (`~/.claude -> ~/.devcontainer-state/home/.claude`):
+
+```
+.claude/            Claude Code sessions, memory, settings, agents, hooks
+.clauth/            clauth logins and profiles
+.config/            gh login, app config and API keys
+.ssh/known_hosts
+.?*.local           the dotfiles' per-machine overrides (~/.zshrc.local, ...), files or folders
+```
+
+A project keeps more by listing them, one per line, in its own `.devcontainer/persist.conf` (a trailing
+`/` means a folder, a glob in the last part matches files or folders, anything else is a file). To keep
+something new for every project, add a line to `devcontainer-persist.conf` and rebuild the image.
+Nothing else changes: not the mount, not `devcontainer-init`.
+
+`devcontainer-persist restore` runs when the container is created (before the dotfiles and tool
+installs); `devcontainer-persist adopt` runs at every start and in every new interactive shell. `adopt`
+re-links a file that a tool saved over its link (the newer edit wins; the older copy goes to `.replaced/`)
+and picks up new matches such as a new `~/.foo.local`. A folder is never overwritten: if home has a
+different non-empty folder where a kept one belongs, it is renamed `~/<name>.conflict-<time>` with a
+warning. `initializeCommand` creates the state folder before the container starts.
 Your project code is already on the Mac through the workspace bind mount.
 
 **Not kept, on purpose:** installed tools (Claude Code, Codex, npm globals, uv tools: `postCreate`
@@ -173,7 +194,7 @@ reinstalls them), caches and virtual environments (they rebuild), session scratc
 (`/tmp/claude-<uid>`), and the global `/home/dev/.claude.json` (folder trust, MCP servers; clauth does not
 yet support relocating it, so after a VM loss you redo trust prompts and MCP setup).
 **AWS credentials are never shared between containers:** grant access in the one container that needs
-it (for example `aws login --remote`), and nothing AWS-related is mounted or backed up.
+it (for example `aws login --remote`), and nothing AWS-related is listed, mounted or backed up.
 Claude Code still deletes session transcripts older than 30 days (its default); Time Machine keeps older copies.
 
 A warning appears in new interactive shells if anything under `/workspaces` is not a host mount, because
@@ -189,8 +210,8 @@ cd ~/src/devcontainers/python-next && make        # rebuild the image
 # In VSCode: "Dev Containers: Reopen in Container" (or Rebuild Container)
 ```
 
-Your Claude sessions, logins, history and known hosts are still in `~/devcontainer-homes/`, and the container
-picks them up again. Re-run `aws login --remote` in any container that needs AWS.
+Your Claude sessions, logins, config, history, known hosts and `.local` files are still in
+`~/devcontainer-homes/`, and the new container links them back in. Re-run `aws login --remote` in any container that needs AWS.
 
 ## OAuth2 Browser Forwarding
 

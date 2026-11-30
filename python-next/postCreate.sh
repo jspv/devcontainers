@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -e
 
+# Link the kept home items (Claude, logins, config, .local files...) from the host state folder
+# first, so the dotfiles and tool installs below find them and write to the host.
+/usr/local/bin/devcontainer-persist restore
+
 # Dotfiles
 /usr/local/bin/setup-dotfiles.sh
 
@@ -9,3 +13,6 @@ set -e
 
 # Tell Claude never to create project folders outside host mounts
 /usr/local/bin/add-workspaces-rule.sh
+
+# Pick up anything the steps above created that is on the lists (e.g. a new ~/.zshrc.local)
+/usr/local/bin/devcontainer-persist adopt

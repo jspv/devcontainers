@@ -116,16 +116,17 @@ function Get-SanitizedHostname([string]$Name) {
     return $result
 }
 
-# Point the template's host-state mounts (devcontainer-homes/home-python-next/...) at the chosen home
-# volume, using the Windows home variable, and swap its POSIX initializeCommand for a PowerShell one
-# that creates the same host folders (and known_hosts if missing). Keep in sync with devcontainer-init.
+# Point the template's state mount (devcontainer-homes/home-python-next) at the chosen home volume,
+# using the Windows home variable, and swap its POSIX initializeCommand for a PowerShell one that
+# creates the same host folder. What is kept is a list inside the image, so nothing here changes when
+# items are added. Keep in sync with devcontainer-init.
 function Convert-HostStatePaths([string]$Json, [string]$HomeVolume) {
-    $Json = $Json -replace 'devcontainer-homes/home-python-next/', "devcontainer-homes/$HomeVolume/"
+    $Json = $Json -replace 'devcontainer-homes/home-python-next(?=[/,"])', "devcontainer-homes/$HomeVolume"
     # $$ in a .NET replacement string is a literal $
     $Json = $Json -replace '\$\{localEnv:HOME\}', '$${localEnv:USERPROFILE}'
 
     $script = @'
-$h = Join-Path $env:USERPROFILE 'devcontainer-homes/@@VOLUME@@'; 'claude','clauth','config','history' | ForEach-Object { New-Item -ItemType Directory -Force -Path (Join-Path $h $_) | Out-Null }; $k = Join-Path $h 'known_hosts'; if (-not (Test-Path $k)) { New-Item -ItemType File -Path $k | Out-Null }
+New-Item -ItemType Directory -Force -Path (Join-Path $env:USERPROFILE 'devcontainer-homes/@@VOLUME@@/history') | Out-Null
 '@
     $script = $script.Replace('@@VOLUME@@', $HomeVolume).Trim()
     $command = 'powershell -NoProfile -Command "' + $script + '"'

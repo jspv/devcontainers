@@ -130,9 +130,8 @@ RUN useradd -m -s /bin/zsh -u 501 dev \
     && echo 'dev ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/dev \
     && chmod 0440 /etc/sudoers.d/dev
 
-# Parent of the nested host mount /home/dev/.ssh/known_hosts (see
-# .devcontainer/devcontainer.json). Created here, dev-owned, so the runtime does not create
-# it root-owned (a new home volume copies it up from the image).
+# ~/.ssh exists, dev-owned and private, so devcontainer-persist can link known_hosts into it
+# (a new home volume copies it up from the image).
 RUN mkdir -p /home/dev/.ssh \
     && chmod 700 /home/dev/.ssh \
     && chown dev:dev /home/dev/.ssh
@@ -154,13 +153,19 @@ COPY install-tools.sh /usr/local/bin/install-tools.sh
 COPY update-tools.sh /usr/local/bin/update-tools
 COPY workspaces-guard.sh /usr/local/bin/workspaces-guard
 COPY add-workspaces-rule.sh /usr/local/bin/add-workspaces-rule.sh
+COPY devcontainer-persist.sh /usr/local/bin/devcontainer-persist
+COPY devcontainer-persist.conf /etc/devcontainer-persist.conf
 RUN chmod +rx /usr/local/bin/setup-dotfiles.sh /usr/local/bin/entrypoint.sh \
     /usr/local/bin/postCreate.sh /usr/local/bin/install-tools.sh /usr/local/bin/update-tools \
-    /usr/local/bin/workspaces-guard /usr/local/bin/add-workspaces-rule.sh
+    /usr/local/bin/workspaces-guard /usr/local/bin/add-workspaces-rule.sh \
+    /usr/local/bin/devcontainer-persist \
+    && chmod 644 /etc/devcontainer-persist.conf
 
-# Warn, in interactive shells only, about anything under /workspaces that is not a host
-# mount (it would be lost on a rebuild). Agents' non-interactive commands never see it.
-RUN printf '\n# Warn about project data outside host mounts\n[[ -o interactive ]] && /usr/local/bin/workspaces-guard\n' >> /etc/zshrc
+# Interactive shells only (agents' non-interactive commands never see either):
+# - warn about anything under /workspaces that is not a host mount (lost on a rebuild);
+# - re-link kept items a tool replaced, and pick up new ones (devcontainer-persist).
+RUN printf '\n# Warn about project data outside host mounts\n[[ -o interactive ]] && /usr/local/bin/workspaces-guard\n' >> /etc/zshrc \
+    && printf '\n# Keep the listed home items on the host\n[[ -o interactive ]] && /usr/local/bin/devcontainer-persist adopt\n' >> /etc/zshrc
 
 # Pre-install gitstatusd so it's baked into the image and doesn't conflict
 # when multiple containers share the same home volume

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tests that devcontainer-init (and devcontainer-init.ps1) point the host-state mounts at the
-# home volume chosen for a project: ~/devcontainer-homes/<home-volume>/..., not the template's.
+# Tests that devcontainer-init (and devcontainer-init.ps1) point the state mount at the home
+# volume chosen for a project: ~/devcontainer-homes/<home-volume>, not the template's.
 #   bash tests/test-devcontainer-init.sh
 # Exits non-zero at the first failed assertion. Never touches real podman: a stand-in is put on
 # PATH (no volumes listed, every image "present"), so nothing is built or created.
@@ -27,11 +27,8 @@ check_json() {
     local f=$1 homevar=$2 label=$3
     [ -f "$f" ] || fail "$label: $f was not written"
     for want in \
-        "$homevar/devcontainer-homes/$VOL/claude" \
-        "$homevar/devcontainer-homes/$VOL/clauth" \
-        "$homevar/devcontainer-homes/$VOL/config" \
-        "$homevar/devcontainer-homes/$VOL/history" \
-        "$homevar/devcontainer-homes/$VOL/known_hosts" \
+        "source=$homevar/devcontainer-homes/$VOL,target=/home/dev/.devcontainer-state" \
+        "devcontainer-homes/$VOL/history" \
         "\"source\": \"$VOL\""; do
         grep -qF -- "$want" "$f" || fail "$label: generated config lacks: $want" "$(cat "$f")"
     done
@@ -72,9 +69,11 @@ for want in 'devcontainer-homes' 'USERPROFILE' 'powershell -NoProfile'; do
 done
 pass "devcontainer-init.ps1 rewrites the state paths (static check)"
 
-grep -qF "'claude','clauth','config','history'" "$REPO/devcontainer-init.ps1" ||
-    fail "devcontainer-init.ps1 initializeCommand must create the same folders as the template (claude, clauth, config, history)"
-pass "devcontainer-init.ps1 creates the same host folders as the template (static check)"
+grep -qF "devcontainer-homes/@@VOLUME@@/history" "$REPO/devcontainer-init.ps1" ||
+    fail "devcontainer-init.ps1 initializeCommand must create devcontainer-homes/<volume>/history like the template"
+grep -qE "'claude'|'clauth'|known_hosts" "$REPO/devcontainer-init.ps1" &&
+    fail "devcontainer-init.ps1 still creates per-item host folders (the list replaced them)"
+pass "devcontainer-init.ps1 creates the same host folder as the template (static check)"
 
 # 4. run the ps1 for real when PowerShell is available
 if command -v pwsh >/dev/null 2>&1; then
